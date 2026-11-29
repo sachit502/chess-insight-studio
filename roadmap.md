@@ -7,3 +7,5 @@
 - [x] Restrict arrows to forks and pins
 - [x] Handle analysis failures and improve grading
 - [x] Verify changes and refresh packaged apps
+- [ ] Run Flutter tests for the engine fallback and Lichess import fixes (chain running in background)
+- [ ] Rebuild web output into public/chess and refresh the apps zip

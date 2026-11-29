@@ -241,6 +241,50 @@ EngineResult parseEngineResponse(Map<String, dynamic> j) {
   return EngineResult(cp, mate, best, line);
 }
 
+/// Stockfish Online: the primary analysis source.
+Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
+  final r = await http
+      .get(Uri.parse(
+          'https://stockfish.online/api/s/v2.php?fen=${Uri.encodeComponent(fen)}&depth=$depth'))
+      .timeout(const Duration(seconds: 20));
+  if (r.statusCode != 200) throw const EngineUnavailable();
+  return parseEngineResponse(jsonDecode(r.body) as Map<String, dynamic>);
+}
+
+/// Lichess cloud evaluation: backup source used when Stockfish Online is
+/// unreachable or blocks the request. Its scores are already centipawns from
+/// white's point of view.
+Future<EngineResult> _evaluateCloud(String fen) async {
+  final r = await http
+      .get(
+          Uri.parse('https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3'),
+          headers: const {'Accept': 'application/json'})
+      .timeout(const Duration(seconds: 20));
+  if (r.statusCode != 200) throw const EngineUnavailable();
+  return parseCloudEval(jsonDecode(r.body) as Map<String, dynamic>);
+}
+
+EngineResult parseCloudEval(Map<String, dynamic> j) {
+  final pvs = j['pvs'];
+  if (pvs is! List || pvs.isEmpty) throw const EngineUnavailable();
+  final first = pvs.first;
+  if (first is! Map) throw const EngineUnavailable();
+  final line = (first['moves'] ?? '')
+      .toString()
+      .split(' ')
+      .where((s) => RegExp(r'^[a-h][1-8][a-h][1-8][qrbn]?$').hasMatch(s))
+      .toList();
+  final mate = int.tryParse('${first['mate']}');
+  final cp = double.tryParse('${first['cp']}');
+  if (line.isEmpty || (mate == null && cp == null))
+    throw const EngineUnavailable();
+  return EngineResult(
+      mate != null ? (mate > 0 ? 100.0 : -100.0) : cp! / 100.0,
+      mate,
+      line.first,
+      line);
+}
+
 Future<EngineResult> evaluate(String fen, {int depth = 15}) async {
   final cached = _cache[fen];
   if (cached != null) return cached;
@@ -248,22 +292,70 @@ Future<EngineResult> evaluate(String fen, {int depth = 15}) async {
   if (g.in_checkmate)
     return EngineResult(whiteToMove(fen) ? -100 : 100, 0, '', []);
   if (g.in_draw || g.in_stalemate) return EngineResult(0, null, '', []);
-  for (var attempt = 0; attempt < 3; attempt++) {
-    try {
-      final r = await http
-          .get(Uri.parse(
-              'https://stockfish.online/api/s/v2.php?fen=${Uri.encodeComponent(fen)}&depth=$depth'))
-          .timeout(const Duration(seconds: 20));
-      if (r.statusCode != 200) throw const EngineUnavailable();
-      final res =
-          parseEngineResponse(jsonDecode(r.body) as Map<String, dynamic>);
-      _cache[fen] = res;
-      return res;
-    } catch (_) {
-      await Future.delayed(Duration(milliseconds: 600 * (attempt + 1)));
+  // Two sources, two tries each: one blocked request must not leave a review
+  // without an evaluation.
+  for (var attempt = 0; attempt < 2; attempt++) {
+    for (final source in <Future<EngineResult> Function()>{
+      () => _evaluateStockfish(fen, depth),
+      () => _evaluateCloud(fen),
+    }) {
+      try {
+        final res = await source();
+        _cache[fen] = res;
+        return res;
+      } catch (_) {
+        await Future.delayed(Duration(milliseconds: 600 * (attempt + 1)));
+      }
     }
   }
   throw const EngineUnavailable();
+}
+
+// ---------- Lichess game import ----------
+
+/// Lichess only answers game exports for clients that identify themselves.
+const kLichessAgent =
+    'ChessLens/1.0 (chess game review app; +https://id-preview--f027b269-9720-4a1e-b238-303d73961aff.lovable.app)';
+
+class LichessGamesRequest {
+  const LichessGamesRequest(this.url, this.headers);
+  final Uri url;
+  final Map<String, String> headers;
+}
+
+/// Builds the lichess export request, rejecting names that could not be a
+/// lichess account before any network call happens.
+LichessGamesRequest lichessGamesRequest(String user) {
+  final u = user.trim();
+  if (!RegExp(r'^[A-Za-z0-9_\-.]{1,30}$').hasMatch(u)) {
+    throw 'Invalid Lichess username';
+  }
+  return LichessGamesRequest(
+    Uri.parse('https://lichess.org/api/games/user/${Uri.encodeComponent(u)}'
+        '?max=20&pgnInJson=true&opening=true'),
+    const {'Accept': 'application/x-ndjson', 'User-Agent': kLichessAgent},
+  );
+}
+
+/// Newest games of [user] as ndjson. The web build cannot set a User-Agent
+/// from the browser, so it goes through the same-origin proxy; native builds
+/// ask lichess directly.
+Future<String> lichessGamesNdjson(String user) async {
+  final req = lichessGamesRequest(user);
+  if (kIsWeb) {
+    try {
+      final r = await http
+          .get(Uri.parse('/api/public/lichess-games?user=${Uri.encodeComponent(user.trim())}'),
+              headers: const {'Accept': 'application/x-ndjson'})
+          .timeout(const Duration(seconds: 25));
+      if (r.statusCode == 200 && r.body.trim().isNotEmpty) return r.body;
+    } catch (_) {
+      // fall through to the direct request below
+    }
+  }
+  final r = await http.get(req.url, headers: req.headers).timeout(const Duration(seconds: 25));
+  if (r.statusCode != 200) throw 'Player not found on Lichess';
+  return r.body;
 }
 
 /// Win chance (0..100) for the side given.

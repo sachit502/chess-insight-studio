@@ -1,8 +1,10 @@
-const { app, BrowserWindow, protocol, net } = require('electron');
+const { app, BrowserWindow, protocol, net, session } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 app.whenReady().then(() => {
+  // lichess only answers game exports for clients that identify themselves.
+  session.defaultSession.setUserAgent('ChessLens/1.0 (chess game review app; +https://id-preview--f027b269-9720-4a1e-b238-303d73961aff.lovable.app) Chrome/120.0.0.0 Safari/537.36');
   const root = path.join(__dirname, 'web');
   protocol.handle('app', (req) => {
     let p = decodeURIComponent(new URL(req.url).pathname);

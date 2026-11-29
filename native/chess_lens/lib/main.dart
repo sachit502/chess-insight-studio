@@ -213,10 +213,8 @@ class _GamesPageState extends State<GamesPage> {
           if (list.length >= 20) break;
         }
       } else {
-        final r = await http.get(Uri.parse('https://lichess.org/api/games/user/$u?max=20&pgnInJson=true&opening=true'),
-            headers: {'Accept': 'application/x-ndjson'});
-        if (r.statusCode != 200) throw 'Player not found on Lichess';
-        for (final line in const LineSplitter().convert(r.body)) {
+        final body = await lichessGamesNdjson(u);
+        for (final line in const LineSplitter().convert(body)) {
           if (line.trim().isEmpty) continue;
           final g = jsonDecode(line);
           if (g['variant'] != 'standard') continue;
