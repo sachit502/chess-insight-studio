@@ -10,7 +10,7 @@ import 'uci.dart';
 
 // ---------- Reference board palette ----------
 const kLight = Color(0xFFE5D8B3);
-const kDark = Color(0xFFAA8A66);
+const kDark = Color(0xFF9B795B);
 const kBg = Color(0xFF161512);
 const kPanel = Color(0xFF262421);
 const kPanel2 = Color(0xFF312E2B);
@@ -160,6 +160,17 @@ PlayedMove? applyMove(String fen, dynamic move) {
   );
 }
 
+String? terminalResult(String fen, {String? recordedResult}) {
+  final g = ch.Chess.fromFEN(fen);
+  if (g.in_checkmate) return whiteToMove(fen) ? '0-1' : '1-0';
+  if (g.in_stalemate || g.in_draw) return '1/2-1/2';
+  return recordedResult == '1-0' ||
+          recordedResult == '0-1' ||
+          recordedResult == '1/2-1/2'
+      ? recordedResult
+      : null;
+}
+
 PlayedMove? applyUci(String fen, String uci) {
   if (uci.length < 4) return null;
   return applyMove(fen, {
@@ -174,7 +185,13 @@ List<String> legalTargets(String fen, String from) {
   return g
       .moves({'square': from, 'verbose': true})
       .map((m) => (m as Map)['to'] as String)
+      .toSet()
       .toList();
+}
+
+bool isPromotionMove(String fen, String from, String to) {
+  final piece = parseBoard(fen)[from];
+  return piece?[1] == 'p' && (to[1] == '8' || to[1] == '1');
 }
 
 const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -248,7 +265,8 @@ EngineResult parseEngineResponse(Map<String, dynamic> j) {
 Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
   // Browsers block stockfish.online (no CORS headers): web and desktop builds
   // use the same-origin proxy, Android asks the engine directly.
-  final base = kIsWeb ? '/api/public/engine' : 'https://stockfish.online/api/s/v2.php';
+  final base =
+      kIsWeb ? '/api/public/engine' : 'https://stockfish.online/api/s/v2.php';
   final r = await http
       .get(Uri.parse('$base?fen=${Uri.encodeComponent(fen)}&depth=$depth'))
       .timeout(const Duration(seconds: 15));
@@ -260,11 +278,12 @@ Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
 /// unreachable or blocks the request. Its scores are already centipawns from
 /// white's point of view.
 Future<EngineResult> _evaluateCloud(String fen) async {
-  final r = await http
-      .get(
-          Uri.parse('https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3'),
-          headers: const {'Accept': 'application/json'})
-      .timeout(const Duration(seconds: 8));
+  final r = await http.get(
+      Uri.parse(
+          'https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3'),
+      headers: const {
+        'Accept': 'application/json'
+      }).timeout(const Duration(seconds: 8));
   if (r.statusCode != 200) throw const EngineUnavailable();
   return parseCloudEval(jsonDecode(r.body) as Map<String, dynamic>);
 }
@@ -283,17 +302,16 @@ EngineResult parseCloudEval(Map<String, dynamic> j) {
   final cp = double.tryParse('${first['cp']}');
   if (line.isEmpty || (mate == null && cp == null))
     throw const EngineUnavailable();
-  return EngineResult(
-      mate != null ? (mate > 0 ? 100.0 : -100.0) : cp! / 100.0,
-      mate,
-      line.first,
-      line);
+  return EngineResult(mate != null ? (mate > 0 ? 100.0 : -100.0) : cp! / 100.0,
+      mate, line.first, line);
 }
 
 EngineResult engineFromUci(UciResult r) {
-  if (r.best.isEmpty || (r.cp == null && r.mate == null)) throw const EngineUnavailable();
+  if (r.best.isEmpty || (r.cp == null && r.mate == null))
+    throw const EngineUnavailable();
   final mate = r.mate;
-  return EngineResult(mate != null ? (mate > 0 ? 100.0 : -100.0) : r.cp!, mate, r.best, r.line);
+  return EngineResult(
+      mate != null ? (mate > 0 ? 100.0 : -100.0) : r.cp!, mate, r.best, r.line);
 }
 
 Future<EngineResult> evaluate(String fen, {int depth = 12}) async {
@@ -326,7 +344,8 @@ Future<EngineResult> evaluate(String fen, {int depth = 12}) async {
         _cache[fen] = res;
         return res;
       } catch (_) {
-        if (attempt > 0) await Future.delayed(const Duration(milliseconds: 700));
+        if (attempt > 0)
+          await Future.delayed(const Duration(milliseconds: 700));
       }
     }
   }
@@ -366,16 +385,20 @@ Future<String> lichessGamesNdjson(String user) async {
   final req = lichessGamesRequest(user);
   if (kIsWeb) {
     try {
-      final r = await http
-          .get(Uri.parse('/api/public/lichess-games?user=${Uri.encodeComponent(user.trim())}'),
-              headers: const {'Accept': 'application/x-ndjson'})
-          .timeout(const Duration(seconds: 25));
+      final r = await http.get(
+          Uri.parse(
+              '/api/public/lichess-games?user=${Uri.encodeComponent(user.trim())}'),
+          headers: const {
+            'Accept': 'application/x-ndjson'
+          }).timeout(const Duration(seconds: 25));
       if (r.statusCode == 200 && r.body.trim().isNotEmpty) return r.body;
     } catch (_) {
       // fall through to the direct request below
     }
   }
-  final r = await http.get(req.url, headers: req.headers).timeout(const Duration(seconds: 25));
+  final r = await http
+      .get(req.url, headers: req.headers)
+      .timeout(const Duration(seconds: 25));
   if (r.statusCode != 200) throw 'Player not found on Lichess';
   return r.body;
 }
@@ -410,6 +433,17 @@ enum MoveClass {
 bool shouldCelebrateMove(MoveClass? c) =>
     c == MoveClass.great || c == MoveClass.brilliant;
 
+/// Best is useful only after a move that was not already strong or theoretical.
+bool shouldShowBest(MoveClass? c) =>
+    c != null &&
+    c != MoveClass.best &&
+    c != MoveClass.brilliant &&
+    c != MoveClass.great &&
+    c != MoveClass.excellent &&
+    c != MoveClass.book;
+
+String moveBadgeAsset(MoveClass grade) => 'assets/badges/${grade.name}.png';
+
 double moveLoss(PlayedMove m, EngineResult before, EngineResult after) {
   final w = whiteToMove(m.fenBefore);
   return max(0, winPct(before.cp, w) - winPct(after.cp, w));
@@ -426,8 +460,9 @@ MoveClass classify(
     final b = parseBoard(m.fenAfter);
     final moved = pieceValue[m.piece] ?? 0;
     final took = pieceValue[m.captured ?? ''] ?? 0;
-    final sacrifice =
-        moved >= 3 && moved > took + 1 && isAttackedBy(b, m.to, w ? 'b' : 'w') &&
+    final sacrifice = moved >= 3 &&
+        moved > took + 1 &&
+        isAttackedBy(b, m.to, w ? 'b' : 'w') &&
         !isAttackedBy(b, m.to, w ? 'w' : 'b');
     if (sacrifice && winPct(after.cp, w) >= 50) return MoveClass.brilliant;
     if (prevOpponentLoss >= 10) return MoveClass.great;
@@ -447,20 +482,22 @@ class MoveBadge extends StatelessWidget {
   final double size;
   const MoveBadge(this.grade, {super.key, this.size = 24});
   @override
-  Widget build(BuildContext context) =>
-      Image.asset('assets/badges/${grade.name}.png',
-          width: size, height: size, filterQuality: FilterQuality.high);
+  Widget build(BuildContext context) => Image.asset(moveBadgeAsset(grade),
+      width: size, height: size, filterQuality: FilterQuality.high);
 }
 
 PlayedMove reverseMove(PlayedMove m) => PlayedMove(m.fenAfter, m.fenBefore,
     m.to, m.from, m.san, m.piece, null, null, false, false);
 
-PlayedMove? boardTransition(String beforeFen, String afterFen,
-    PlayedMove? previous, PlayedMove? next) {
-  if (previous != null && previous.fenAfter == beforeFen && previous.fenBefore == afterFen) {
+PlayedMove? boardTransition(
+    String beforeFen, String afterFen, PlayedMove? previous, PlayedMove? next) {
+  if (previous != null &&
+      previous.fenAfter == beforeFen &&
+      previous.fenBefore == afterFen) {
     return reverseMove(previous);
   }
-  if (next != null && next.fenBefore == beforeFen && next.fenAfter == afterFen) return next;
+  if (next != null && next.fenBefore == beforeFen && next.fenAfter == afterFen)
+    return next;
   return null;
 }
 

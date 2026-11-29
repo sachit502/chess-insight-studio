@@ -17,16 +17,20 @@ class BadgeInfo {
   final String text;
   final Color color;
   final MoveClass? grade;
-  const BadgeInfo(this.text, this.color, [this.grade]);
+  final String? asset;
+  final Color? squareColor;
+  const BadgeInfo(this.text, this.color,
+      [this.grade, this.asset, this.squareColor]);
 }
 
 /// Big pop-up label that flies into a square badge (great / brilliant / game end).
+/// The exact same asset is used for the centre symbol and the final badge.
 class FlyBadge {
-  final String title, subtitle, symbol, square;
+  final String title, subtitle, asset, square;
   final Color color;
   final int id;
   const FlyBadge(
-      this.title, this.subtitle, this.symbol, this.square, this.color, this.id);
+      this.title, this.subtitle, this.asset, this.square, this.color, this.id);
 }
 
 class ChessBoard extends StatefulWidget {
@@ -38,7 +42,8 @@ class ChessBoard extends StatefulWidget {
   final List<FlyBadge>? fly;
   final bool flipped;
   final Color? highlightColor;
-  final void Function(String from, String to)? onMove;
+  final String? hintSquare;
+  final void Function(String from, String to, String? promotion)? onMove;
   const ChessBoard({
     super.key,
     required this.fen,
@@ -49,6 +54,7 @@ class ChessBoard extends StatefulWidget {
     this.fly,
     this.flipped = false,
     this.highlightColor,
+    this.hintSquare,
     this.onMove,
   });
   @override
@@ -63,6 +69,8 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
     ..repeat();
   late final fly = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 1600));
+  late final illegal = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 700));
   String? selected;
   List<String> targets = [];
   final marks = <String>{};
@@ -74,6 +82,8 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
   double dragAngle = 0;
   String? hovered;
   bool skipNextAnimation = false;
+  bool deselectOnRelease = false;
+  String? illegalSquare;
   PlayedMove? transition;
 
   @override
@@ -81,6 +91,7 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
     super.initState();
     move.value = 1;
     fly.value = 1;
+    illegal.value = 1;
   }
 
   @override
@@ -91,7 +102,8 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
       targets = [];
       marks.clear();
       userArrows.clear();
-      transition = boardTransition(old.fen, widget.fen, old.lastMove, widget.lastMove);
+      transition =
+          boardTransition(old.fen, widget.fen, old.lastMove, widget.lastMove);
       if (!skipNextAnimation && transition != null) {
         move.forward(from: 0);
       } else {
@@ -108,6 +120,7 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
     move.dispose();
     check.dispose();
     fly.dispose();
+    illegal.dispose();
     super.dispose();
   }
 
@@ -142,10 +155,13 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
         selected = null;
         targets = [];
       });
-      widget.onMove!(from, sq);
+      _commitMove(from, sq);
       return;
     }
     final p = board[sq];
+    if (selected != null && selected != sq && p?[0] != turn) {
+      _flashIllegal(selected!);
+    }
     setState(() {
       if (p != null && p[0] == turn && selected != sq) {
         selected = sq;
@@ -155,6 +171,53 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
         targets = [];
       }
     });
+  }
+
+  Future<void> _commitMove(String from, String to) async {
+    String? promotion;
+    if (isPromotionMove(widget.fen, from, to)) {
+      final color = parseBoard(widget.fen)[from]?[0] ?? 'w';
+      promotion = await _choosePromotion(color);
+      if (promotion == null) return;
+    }
+    widget.onMove?.call(from, to, promotion);
+  }
+
+  Future<String?> _choosePromotion(String color) => showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: kPanel,
+          title: const Text('Choose your promotion',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final piece in ['q', 'r', 'b', 'n'])
+                Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => Navigator.pop(ctx, piece),
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: kPanel2,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Image.network(pieceUrl('$color$piece')),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  void _flashIllegal(String square) {
+    Sfx.play('illegal');
+    setState(() => illegalSquare = square);
+    illegal.forward(from: 0);
   }
 
   @override
@@ -175,7 +238,7 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
         final checkSq = inCheck ? kingSquare(widget.fen, toMove) : null;
 
         return MouseRegion(
-          cursor: dragPos != null
+          cursor: dragFrom != null
               ? SystemMouseCursors.grabbing
               : widget.onMove != null && board[hovered]?[0] == toMove
                   ? SystemMouseCursors.grab
@@ -195,12 +258,15 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
               } else {
                 final p = board[sq];
                 if (widget.onMove != null && p != null && p[0] == toMove) {
+                  deselectOnRelease = selected == sq;
                   dragFrom = sq;
                   dragStart = e.localPosition;
-                  setState(() {
-                    selected = sq;
-                    targets = legalTargets(widget.fen, sq);
-                  });
+                  if (!deselectOnRelease) {
+                    setState(() {
+                      selected = sq;
+                      targets = legalTargets(widget.fen, sq);
+                    });
+                  }
                 } else {
                   tap(sq);
                 }
@@ -244,12 +310,25 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                   targets.contains(sq)) {
                 skipNextAnimation = true;
                 tap(sq);
+              } else if (dragFrom != null &&
+                  dragPos != null &&
+                  sq != null &&
+                  sq != dragFrom) {
+                _flashIllegal(dragFrom!);
+              } else if (dragFrom != null &&
+                  dragPos == null &&
+                  deselectOnRelease) {
+                setState(() {
+                  selected = null;
+                  targets = [];
+                });
               }
               setState(() {
                 dragFrom = null;
                 dragPos = null;
                 dragStart = null;
                 dragAngle = 0;
+                deselectOnRelease = false;
               });
             },
             onPointerCancel: (_) => setState(() {
@@ -257,9 +336,10 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
               dragPos = null;
               dragStart = null;
               dragAngle = 0;
+              deselectOnRelease = false;
             }),
             child: AnimatedBuilder(
-              animation: Listenable.merge([move, check, fly]),
+              animation: Listenable.merge([move, check, fly, illegal]),
               builder: (context, _) {
                 final t = move.value;
                 final travel =
@@ -362,6 +442,25 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                     ),
                   ));
                 }
+                final flying = widget.fly != null && fly.isAnimating;
+                final flySquares = {
+                  for (final f in widget.fly ?? <FlyBadge>[]) f.square
+                };
+                // End-state colour sits above the king, not just under it.
+                widget.badges.forEach((sq, b) {
+                  if (b.squareColor == null ||
+                      (flying && flySquares.contains(sq))) return;
+                  final o = sqOrigin(sq, s);
+                  children.add(Positioned(
+                    left: o.dx,
+                    top: o.dy,
+                    width: s,
+                    height: s,
+                    child: IgnorePointer(
+                        child: Container(
+                            color: b.squareColor!.withValues(alpha: 0.62))),
+                  ));
+                });
                 children.add(IgnorePointer(
                   child: CustomPaint(
                     size: Size(size, size),
@@ -370,19 +469,18 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                   ),
                 ));
                 // badges
-                final flying = widget.fly != null && fly.isAnimating;
-                final flySquares = {for (final f in widget.fly ?? <FlyBadge>[]) f.square};
                 widget.badges.forEach((sq, b) {
                   if (flying && flySquares.contains(sq)) return;
                   if (lm != null && sq == lm.to && t < 0.5) return;
                   final o = sqOrigin(sq, s);
                   children.add(Positioned(
-                    left: o.dx + s * 0.62,
-                    top: o.dy - s * 0.14,
-                    child: _Badge(b, s * 0.48),
+                    left: o.dx + s * 0.55,
+                    top: o.dy - s * 0.21,
+                    child: _Badge(b, s * 0.62),
                   ));
                 });
-                if (flying) for (final f in widget.fly!) children.add(_flyOverlay(f, s));
+                if (flying)
+                  for (final f in widget.fly!) children.add(_flyOverlay(f, s));
                 final dragged = board[dragFrom];
                 final pointer = dragPos;
                 if (dragged != null && pointer != null) {
@@ -417,58 +515,85 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
     return k != null && isAttackedBy(b, k, c == 'w' ? 'b' : 'w');
   }
 
-  /// Chess.com-style celebration: a white pill with the title sits above the
-  /// square while the big symbol sits in the middle of the square; the pill
-  /// then shrinks into the corner circle and the symbol slides into it.
+  /// The official symbol starts on a tinted square and travels into the exact
+  /// same corner badge. The pill is measured from its bold title, then morphs
+  /// into that badge without swapping to a different graphic.
   Widget _flyOverlay(FlyBadge f, double s) {
     final t = fly.value;
-    final k = Curves.easeInOutCubic.transform(((t - 0.45) / 0.55).clamp(0.0, 1.0));
+    final k =
+        Curves.easeInOutCubic.transform(((t - 0.48) / 0.52).clamp(0.0, 1.0));
     final o = sqOrigin(f.square, s);
-    final target = o + Offset(s * 0.86, s * 0.10); // corner badge centre
-    final d = s * 0.48; // final circle diameter
-    final grade = MoveClass.values.where((c) => c.symbol == f.symbol).firstOrNull;
-    final pillW = max(s * 1.5, 22.0 + f.title.length * 10.5);
-    final pillH = s * 0.42;
+    final d = s * 0.62;
+    final target = o + Offset(s * 0.86, s * 0.10);
+    final fontSize = (s * 0.24).clamp(16.0, 22.0);
+    final textStyle = TextStyle(
+        color: f.color, fontSize: fontSize, fontWeight: FontWeight.w900);
+    final measure = TextPainter(
+      text: TextSpan(text: f.title, style: textStyle),
+      maxLines: 1,
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final pillW = measure.width + s * 0.42;
+    final pillH = max(d, fontSize + s * 0.22);
     final width = pillW + (d - pillW) * k;
     final height = pillH + (d - pillH) * k;
-    final pillCenter = Offset.lerp(o + Offset(s * 0.5, -s * 0.30), target, k)!;
-    final pop = Curves.elasticOut.transform((t / 0.35).clamp(0.0, 1.0));
-    final symSize = s * (0.62 - 0.34 * k);
-    final symCenter = Offset.lerp(o + Offset(s / 2, s / 2), target, k)!;
-    Widget symbol() => grade != null
-        ? Image.asset('assets/badges/${grade.name}_symbol.png', width: symSize, height: symSize)
-        : FittedBox(child: Text(f.symbol, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)));
+    final pop = Curves.elasticOut.transform((t / 0.34).clamp(0.0, 1.0));
+    final symbolSize = s * 0.84 + (d - s * 0.84) * k;
+    final symbolCenter = Offset.lerp(o + Offset(s / 2, s / 2), target, k)!;
     return Positioned.fill(
       child: IgnorePointer(
         child: Stack(clipBehavior: Clip.none, children: [
           Positioned(
-            left: pillCenter.dx - width / 2,
-            top: pillCenter.dy - height / 2,
+            left: o.dx,
+            top: o.dy,
+            width: s,
+            height: s,
+            child: Container(color: f.color.withValues(alpha: 0.74 - 0.12 * k)),
+          ),
+          Positioned(
+            left: target.dx - width / 2,
+            top: target.dy - height / 2,
             width: width,
             height: height,
-            child: Transform.scale(
-              scale: 0.6 + 0.4 * pop,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Color.lerp(Colors.white, f.color, k),
-                  borderRadius: BorderRadius.circular(height / 2),
-                  boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6, offset: Offset(0, 2))],
-                ),
-                alignment: Alignment.center,
-                child: Opacity(
-                  opacity: (1 - k / 0.5).clamp(0.0, 1.0),
-                  child: Text(f.title, maxLines: 1, overflow: TextOverflow.clip,
-                      style: TextStyle(color: f.color, fontSize: 15, fontWeight: FontWeight.w800)),
+            child: Opacity(
+              opacity: ((t - 0.12) / 0.12).clamp(0.0, 1.0),
+              child: Transform.scale(
+                scale: 0.72 + 0.28 * pop,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Color.lerp(Colors.white, f.color, k),
+                    borderRadius: BorderRadius.circular(height / 2),
+                    boxShadow: const [
+                      BoxShadow(
+                          color: Colors.black45,
+                          blurRadius: 6,
+                          offset: Offset(0, 2))
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: Opacity(
+                    opacity: (1 - k / 0.45).clamp(0.0, 1.0),
+                    child: Text(f.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        style: textStyle),
+                  ),
                 ),
               ),
             ),
           ),
           Positioned(
-            left: symCenter.dx - symSize / 2,
-            top: symCenter.dy - symSize / 2,
-            width: symSize,
-            height: symSize,
-            child: Opacity(opacity: (0.25 + 0.75 * pop).clamp(0.0, 1.0), child: Center(child: symbol())),
+            left: symbolCenter.dx - symbolSize / 2,
+            top: symbolCenter.dy - symbolSize / 2,
+            width: symbolSize,
+            height: symbolSize,
+            child: Opacity(
+              opacity: (0.35 + 0.65 * pop).clamp(0.0, 1.0),
+              child: Image.asset(f.asset,
+                  width: symbolSize,
+                  height: symbolSize,
+                  filterQuality: FilterQuality.high),
+            ),
           ),
         ]),
       ),
@@ -488,28 +613,24 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => b.grade != null
       ? MoveBadge(b.grade!, size: d)
-      : Container(
-          width: d,
-          height: d,
-          decoration: BoxDecoration(
-            color: b.color,
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 1.5),
-            boxShadow: const [
-              BoxShadow(
-                  color: Colors.black45, blurRadius: 4, offset: Offset(0, 2))
-            ],
-          ),
-          alignment: Alignment.center,
-          child: FittedBox(
-            child: Padding(
-              padding: const EdgeInsets.all(3),
-              child: Text(b.text,
-                  style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.w900)),
-            ),
-          ),
-        );
+      : b.asset != null
+          ? Image.asset(b.asset!,
+              width: d, height: d, filterQuality: FilterQuality.high)
+          : Container(
+              width: d,
+              height: d,
+              decoration: BoxDecoration(
+                color: b.color,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
+              alignment: Alignment.center,
+              child: FittedBox(
+                child: Text(b.text,
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w900)),
+              ),
+            );
 }
 
 class _SquaresPainter extends CustomPainter {
@@ -538,6 +659,15 @@ class _SquaresPainter extends CustomPainter {
         }
         if (st.marks.contains(sq))
           c.drawRect(rect, Paint()..color = const Color(0xCCEB6150));
+        if (sq == st.widget.hintSquare)
+          c.drawRect(rect, Paint()..color = const Color(0xAA81B64C));
+        if (sq == st.illegalSquare && st.illegal.value < 1) {
+          c.drawRect(
+              rect,
+              Paint()
+                ..color = const Color(0xFFFF3028)
+                    .withValues(alpha: 0.88 * (1 - st.illegal.value)));
+        }
         if (sq == checkSq) {
           final pulse = (sin(checkT * pi * 2) + 1) / 2;
           c.drawRect(

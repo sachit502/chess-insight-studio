@@ -10,7 +10,8 @@ import 'analysis.dart';
 import 'core.dart';
 import 'puzzles.dart';
 
-bool get isDesktop => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+bool get isDesktop =>
+    !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -98,21 +99,29 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
           height: 36,
           child: Row(children: [
             Expanded(
-              child: (isDesktop ? (Widget c) => DragToMoveArea(child: c) : (Widget c) => c)(
+              child: (isDesktop
+                  ? (Widget c) => DragToMoveArea(child: c)
+                  : (Widget c) => c)(
                 Row(children: const [
                   SizedBox(width: 12),
                   Icon(Icons.blur_circular, size: 18, color: kGreen),
                   SizedBox(width: 8),
-                  Text('ChessLens', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  Text('ChessLens',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                 ]),
               ),
             ),
             if (!isDesktop) const SizedBox(width: 140),
             if (isDesktop) _btn(Icons.remove, () => windowManager.minimize()),
-            if (isDesktop) _btn(max ? Icons.filter_none : Icons.crop_square, () async {
-              (await windowManager.isMaximized()) ? windowManager.unmaximize() : windowManager.maximize();
-            }),
-            if (isDesktop) _btn(Icons.close, () => windowManager.close(), danger: true),
+            if (isDesktop)
+              _btn(max ? Icons.filter_none : Icons.crop_square, () async {
+                (await windowManager.isMaximized())
+                    ? windowManager.unmaximize()
+                    : windowManager.maximize();
+              }),
+            if (isDesktop)
+              _btn(Icons.close, () => windowManager.close(), danger: true),
           ]),
         ),
       );
@@ -140,7 +149,9 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width > 800;
     final pages = [const GamesPage(), const PuzzlePage()];
-    final body = AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(tab), child: pages[tab]));
+    final body = AnimatedSwitcher(
+        duration: const Duration(milliseconds: 250),
+        child: KeyedSubtree(key: ValueKey(tab), child: pages[tab]));
     if (wide) {
       return Scaffold(
         body: Row(children: [
@@ -150,8 +161,14 @@ class _HomeState extends State<Home> {
             onDestinationSelected: (i) => setState(() => tab = i),
             labelType: NavigationRailLabelType.all,
             destinations: const [
-              NavigationRailDestination(icon: Icon(Icons.analytics_outlined), selectedIcon: Icon(Icons.analytics), label: Text('Review')),
-              NavigationRailDestination(icon: Icon(Icons.extension_outlined), selectedIcon: Icon(Icons.extension), label: Text('Train')),
+              NavigationRailDestination(
+                  icon: Icon(Icons.analytics_outlined),
+                  selectedIcon: Icon(Icons.analytics),
+                  label: Text('Review')),
+              NavigationRailDestination(
+                  icon: Icon(Icons.extension_outlined),
+                  selectedIcon: Icon(Icons.extension),
+                  label: Text('Train')),
             ],
           ),
           Expanded(child: body),
@@ -190,7 +207,25 @@ class Account {
   }
 }
 
-String pgnTag(String pgn, String t) => RegExp('\\[$t "([^"]*)"\\]').firstMatch(pgn)?.group(1) ?? '';
+String pgnTag(String pgn, String t) =>
+    RegExp('\\[$t "([^"]*)"\\]').firstMatch(pgn)?.group(1) ?? '';
+
+class SiteLogo extends StatelessWidget {
+  final String site;
+  final double size;
+  const SiteLogo(this.site, {super.key, this.size = 20});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: Image.asset(
+          site == 'chess.com'
+              ? 'assets/brands/chesscom.png'
+              : 'assets/brands/lichess.png',
+          fit: BoxFit.contain,
+        ),
+      );
+}
 
 class _GamesPageState extends State<GamesPage> {
   final ctl = TextEditingController();
@@ -209,10 +244,14 @@ class _GamesPageState extends State<GamesPage> {
 
   Future<void> _restore() async {
     final p = await SharedPreferences.getInstance();
-    final saved = (p.getStringList('accounts') ?? []).map(Account.parse).whereType<Account>().toList();
+    final saved = (p.getStringList('accounts') ?? [])
+        .map(Account.parse)
+        .whereType<Account>()
+        .toList();
     final last = Account.parse(p.getString('active') ?? '');
     setState(() => accounts = saved);
-    final start = saved.where((a) => a.key == last?.key).firstOrNull ?? saved.firstOrNull;
+    final start =
+        saved.where((a) => a.key == last?.key).firstOrNull ?? saved.firstOrNull;
     if (start != null) load(start);
   }
 
@@ -257,21 +296,26 @@ class _GamesPageState extends State<GamesPage> {
       final list = <GameInfo>[];
       final u = acc.user;
       if (acc.site == 'chess.com') {
-        final a = await http.get(Uri.parse('https://api.chess.com/pub/player/${u.toLowerCase()}/games/archives'));
+        final a = await http.get(Uri.parse(
+            'https://api.chess.com/pub/player/${u.toLowerCase()}/games/archives'));
         if (a.statusCode != 200) throw 'Player not found on Chess.com';
-        final archives = (jsonDecode(a.body)['archives'] as List).cast<String>();
+        final archives =
+            (jsonDecode(a.body)['archives'] as List).cast<String>();
         for (final url in archives.reversed.take(3)) {
           // A month chess.com cannot serve is skipped, not fatal.
           final r = await http.get(Uri.parse(url));
-          final monthGames = r.statusCode == 200 ? jsonDecode(r.body)['games'] : null;
+          final monthGames =
+              r.statusCode == 200 ? jsonDecode(r.body)['games'] : null;
           if (monthGames is! List) continue;
           for (final g in monthGames.reversed) {
             final pgn = g['pgn'] as String? ?? '';
             if (pgn.isEmpty || g['rules'] != 'chess') continue;
-            list.add(GameInfo(g['white']['username'], g['black']['username'], pgnTag(pgn, 'Result'), pgn, 'chess.com',
-                pgnTag(pgn, 'Date'),
-                whiteElo: '${g['white']['rating']}', blackElo: '${g['black']['rating']}',
-                termination: pgnTag(pgn, 'Termination'), timeClass: g['time_class']?.toString()));
+            list.add(GameInfo(g['white']['username'], g['black']['username'],
+                pgnTag(pgn, 'Result'), pgn, 'chess.com', pgnTag(pgn, 'Date'),
+                whiteElo: '${g['white']['rating']}',
+                blackElo: '${g['black']['rating']}',
+                termination: pgnTag(pgn, 'Termination'),
+                timeClass: g['time_class']?.toString()));
           }
           if (list.length >= 20) break;
         }
@@ -282,9 +326,12 @@ class _GamesPageState extends State<GamesPage> {
           final g = jsonDecode(line);
           if (g['variant'] != 'standard') continue;
           final pgn = g['pgn'] as String;
-          list.add(GameInfo(pgnTag(pgn, 'White'), pgnTag(pgn, 'Black'), pgnTag(pgn, 'Result'), pgn, 'lichess', pgnTag(pgn, 'Date'),
-              whiteElo: pgnTag(pgn, 'WhiteElo'), blackElo: pgnTag(pgn, 'BlackElo'),
-              termination: g['status']?.toString(), timeClass: g['speed']?.toString()));
+          list.add(GameInfo(pgnTag(pgn, 'White'), pgnTag(pgn, 'Black'),
+              pgnTag(pgn, 'Result'), pgn, 'lichess', pgnTag(pgn, 'Date'),
+              whiteElo: pgnTag(pgn, 'WhiteElo'),
+              blackElo: pgnTag(pgn, 'BlackElo'),
+              termination: g['status']?.toString(),
+              timeClass: g['speed']?.toString()));
         }
       }
       if (!mounted || active?.key != acc.key) return false;
@@ -323,11 +370,16 @@ class _GamesPageState extends State<GamesPage> {
                   hintText: '[Event "..."]\n1. e4 e5 2. Nf3 Nc6 ...',
                   filled: true,
                   fillColor: kBg,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide.none),
                 ),
               ),
               if (problem != null)
-                Padding(padding: const EdgeInsets.only(top: 8), child: Text(problem!, style: const TextStyle(color: Colors.redAccent))),
+                Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(problem!,
+                        style: const TextStyle(color: Colors.redAccent))),
             ]),
           ),
           actions: [
@@ -338,7 +390,9 @@ class _GamesPageState extends State<GamesPage> {
               },
               child: const Text('Paste'),
             ),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
             FilledButton(
               onPressed: () {
                 final pgn = pgnCtl.text.trim();
@@ -346,13 +400,23 @@ class _GamesPageState extends State<GamesPage> {
                   setD(() => problem = 'No legal moves found in that PGN.');
                   return;
                 }
-                String tag(String t, String d) => pgnTag(pgn, t).isEmpty ? d : pgnTag(pgn, t);
-                String? opt(String t) => pgnTag(pgn, t).isEmpty ? null : pgnTag(pgn, t);
-                final bodyResult = RegExp(r'(?:^|\s)(1-0|0-1|1/2-1/2)(?:\s|$)').firstMatch(pgn)?.group(1);
-                final res = pgnTag(pgn, 'Result').isNotEmpty ? pgnTag(pgn, 'Result') : (bodyResult ?? '*');
-                Navigator.pop(ctx, GameInfo(tag('White', 'White'), tag('Black', 'Black'), res, pgn, 'PGN',
-                    tag('Date', ''), whiteElo: opt('WhiteElo'), blackElo: opt('BlackElo'),
-                    termination: opt('Termination')));
+                String tag(String t, String d) =>
+                    pgnTag(pgn, t).isEmpty ? d : pgnTag(pgn, t);
+                String? opt(String t) =>
+                    pgnTag(pgn, t).isEmpty ? null : pgnTag(pgn, t);
+                final bodyResult = RegExp(r'(?:^|\s)(1-0|0-1|1/2-1/2)(?:\s|$)')
+                    .firstMatch(pgn)
+                    ?.group(1);
+                final res = pgnTag(pgn, 'Result').isNotEmpty
+                    ? pgnTag(pgn, 'Result')
+                    : (bodyResult ?? '*');
+                Navigator.pop(
+                    ctx,
+                    GameInfo(tag('White', 'White'), tag('Black', 'Black'), res,
+                        pgn, 'PGN', tag('Date', ''),
+                        whiteElo: opt('WhiteElo'),
+                        blackElo: opt('BlackElo'),
+                        termination: opt('Termination')));
               },
               child: const Text('Analyze'),
             ),
@@ -362,7 +426,12 @@ class _GamesPageState extends State<GamesPage> {
     );
     if (game != null && mounted) {
       final me = active?.user.toLowerCase();
-      Navigator.push(context, MaterialPageRoute(builder: (_) => AnalysisPage(game: game, flipped: me != null && game.black.toLowerCase() == me)));
+      Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => AnalysisPage(
+                  game: game,
+                  flipped: me != null && game.black.toLowerCase() == me)));
     }
   }
 
@@ -376,8 +445,9 @@ class _GamesPageState extends State<GamesPage> {
         selectedColor: kGreen.withValues(alpha: 0.25),
         backgroundColor: kPanel2,
         side: BorderSide(color: sel ? kGreen : Colors.white12),
-        avatar: Icon(a.site == 'chess.com' ? Icons.extension : Icons.bolt, size: 16, color: sel ? kGreen : Colors.white60),
-        label: Text(a.user, style: const TextStyle(fontWeight: FontWeight.w700)),
+        avatar: SiteLogo(a.site, size: 18),
+        label:
+            Text(a.user, style: const TextStyle(fontWeight: FontWeight.w700)),
         onPressed: () => load(a),
         onDeleted: () => removeAccount(a),
         deleteIconColor: Colors.white38,
@@ -398,8 +468,14 @@ class _GamesPageState extends State<GamesPage> {
           selectedForegroundColor: Colors.white,
         ),
         segments: const [
-          ButtonSegment(value: 'chess.com', label: Text('Chess.com')),
-          ButtonSegment(value: 'lichess', label: Text('Lichess')),
+          ButtonSegment(
+              value: 'chess.com',
+              icon: SiteLogo('chess.com', size: 20),
+              label: Text('Chess.com')),
+          ButtonSegment(
+              value: 'lichess',
+              icon: SiteLogo('lichess', size: 20),
+              label: Text('Lichess')),
         ],
         selected: {site},
         onSelectionChanged: (s) => setState(() => site = s.first),
@@ -416,7 +492,9 @@ class _GamesPageState extends State<GamesPage> {
             filled: true,
             fillColor: kBg,
             prefixIcon: const Icon(Icons.person_outline),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+            border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide.none),
           ),
         ),
       ),
@@ -432,10 +510,16 @@ class _GamesPageState extends State<GamesPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Game Review', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Game Review',
+                  style: TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.5)),
               SizedBox(height: 2),
-              Text('Your newest games, graded move by move.', style: TextStyle(color: Colors.white60)),
+              Text('Your newest games, graded move by move.',
+                  style: TextStyle(color: Colors.white60)),
             ]),
           ),
           OutlinedButton.icon(
@@ -447,15 +531,28 @@ class _GamesPageState extends State<GamesPage> {
         const SizedBox(height: 18),
         Container(
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: kPanel, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          decoration: BoxDecoration(
+              color: kPanel,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white10)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (accounts.isNotEmpty) ...[
-              const Text('MY ACCOUNTS', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+              const Text('MY ACCOUNTS',
+                  style: TextStyle(
+                      color: Colors.white54,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2)),
               const SizedBox(height: 8),
               Wrap(children: accounts.map(_accountChip).toList()),
               const Divider(color: Colors.white10, height: 18),
             ],
-            wide ? Row(children: addRow) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: addRow),
+            wide
+                ? Row(children: addRow)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: addRow),
           ]),
         ),
         const SizedBox(height: 18),
@@ -463,9 +560,15 @@ class _GamesPageState extends State<GamesPage> {
           Row(children: [
             Expanded(
               child: Text('Recent games · ${active!.user}',
-                  overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w800)),
             ),
-            if (loading) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+            if (loading)
+              const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2)),
             IconButton(
               tooltip: 'Check for new games',
               onPressed: loading ? null : () => load(active!),
@@ -473,15 +576,21 @@ class _GamesPageState extends State<GamesPage> {
             ),
           ]),
         if (error != null)
-          Padding(padding: const EdgeInsets.only(top: 6, bottom: 6), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
+          Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 6),
+              child: Text(error!,
+                  style: const TextStyle(color: Colors.redAccent))),
         Expanded(
           child: active == null && accounts.isEmpty
               ? const Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.person_add_alt_1, size: 54, color: Colors.white24),
+                    Icon(Icons.person_add_alt_1,
+                        size: 54, color: Colors.white24),
                     SizedBox(height: 10),
-                    Text('Add your Chess.com or Lichess account once —\nyour newest games load every time you open the app.',
-                        textAlign: TextAlign.center, style: TextStyle(color: Colors.white54)),
+                    Text(
+                        'Add your Chess.com or Lichess account once —\nyour newest games load every time you open the app.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white54)),
                   ]),
                 )
               : ListView.builder(
@@ -497,15 +606,24 @@ class _GamesPageState extends State<GamesPage> {
     final meWhite = g.white.toLowerCase() == me;
     final meBlack = g.black.toLowerCase() == me;
     final draw = g.result == '1/2-1/2';
-    final won = (g.result == '1-0' && meWhite) || (g.result == '0-1' && meBlack);
-    final col = draw ? const Color(0xFF8B8987) : (won ? kGreen : const Color(0xFFFA412D));
+    final won =
+        (g.result == '1-0' && meWhite) || (g.result == '0-1' && meBlack);
+    final col = draw
+        ? const Color(0xFF8B8987)
+        : (won ? kGreen : const Color(0xFFFA412D));
     final opp = meWhite ? g.black : g.white;
     final oppElo = meWhite ? g.blackElo : g.whiteElo;
-    void open() => Navigator.push(context, MaterialPageRoute(builder: (_) => AnalysisPage(game: g, flipped: meBlack)));
+    void open() => Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => AnalysisPage(game: g, flipped: meBlack)));
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: Duration(milliseconds: 250 + i * 35),
-      builder: (context, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: child)),
+      builder: (context, v, child) => Opacity(
+          opacity: v,
+          child: Transform.translate(
+              offset: Offset(0, 16 * (1 - v)), child: child)),
       child: Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Material(
@@ -516,45 +634,79 @@ class _GamesPageState extends State<GamesPage> {
             onTap: open,
             hoverColor: Colors.white.withValues(alpha: 0.04),
             child: IntrinsicHeight(
-              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Container(width: 5, color: col),
-                const SizedBox(width: 14),
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(color: col.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(10)),
-                    alignment: Alignment.center,
-                    child: Text(draw ? '½' : (won ? 'W' : 'L'), style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 16)),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Row(children: [
-                        Container(
-                          width: 11, height: 11,
-                          decoration: BoxDecoration(color: meBlack ? Colors.black : Colors.white, border: Border.all(color: Colors.white38), borderRadius: BorderRadius.circular(3)),
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text('vs $opp${oppElo == null || oppElo.isEmpty ? '' : ' ($oppElo)'}',
-                              overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                        ),
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(width: 5, color: col),
+                    const SizedBox(width: 14),
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                            color: col.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(10)),
+                        alignment: Alignment.center,
+                        child: Text(draw ? '½' : (won ? 'W' : 'L'),
+                            style: TextStyle(
+                                color: col,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 16)),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Row(children: [
+                                Container(
+                                  width: 11,
+                                  height: 11,
+                                  decoration: BoxDecoration(
+                                      color:
+                                          meBlack ? Colors.black : Colors.white,
+                                      border: Border.all(color: Colors.white38),
+                                      borderRadius: BorderRadius.circular(3)),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                      'vs $opp${oppElo == null || oppElo.isEmpty ? '' : ' ($oppElo)'}',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 15)),
+                                ),
+                              ]),
+                              const SizedBox(height: 3),
+                              Text(
+                                  [g.timeClass, g.date, g.result, g.termination]
+                                      .where((x) => x != null && x.isNotEmpty)
+                                      .join('  ·  '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      color: Colors.white54, fontSize: 12)),
+                            ]),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (g.site == 'chess.com' || g.site == 'lichess')
+                          Padding(
+                            padding: const EdgeInsets.only(right: 12),
+                            child: SiteLogo(g.site, size: 24),
+                          ),
+                        FilledButton(
+                            onPressed: open, child: const Text('Analyze')),
                       ]),
-                      const SizedBox(height: 3),
-                      Text([g.timeClass, g.date, g.result, g.termination].where((x) => x != null && x.isNotEmpty).join('  ·  '),
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                    ]),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Center(child: FilledButton(onPressed: open, child: const Text('Analyze'))),
-                ),
-              ]),
+                    ),
+                  ]),
             ),
           ),
         ),

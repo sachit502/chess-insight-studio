@@ -3,4 +3,9 @@
 - [x] Saved accounts, refresh, PGN import, nicer games screen
 - [x] Celebration animation only for Great/Brilliant/game end (both kings)
 - [x] Run tests, rebuild web + apk + exe zip
-- [ ] Swap in user's official chess.com icons + correct Great png (waiting on user's upload)
+- [ ] Install uploaded official move/end icons and correct Great png
+- [ ] Rework celebrations: square tint, larger badges, bold adaptive pill, continuous symbol morph
+- [ ] Fix Best preview flow, selection toggle, illegal feedback, promotion choices
+- [ ] Maximize Android review board, bottom training actions, two-stage hints
+- [ ] Polish UI with Chess.com/Lichess logos and darker dark squares
+- [ ] Add regression tests, browser-check desktop/mobile flows, rebuild APK + Windows zip

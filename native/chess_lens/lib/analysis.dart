@@ -80,8 +80,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
         // Block body: returning the removed future would make whenComplete
         // wait on itself and stall the analysis forever.
         _loadNode(node).whenComplete(() {
-          requests.remove(node);
-        });
+      requests.remove(node);
+    });
   }
 
   Future<bool> _loadNode(Node node) async {
@@ -179,7 +179,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
     if (m != null && forward) Sfx.forMove(m);
     if (m != null && !forward) Sfx.play('move-self');
     _maybeFly();
-    if (pos == main.length - 1 && varBase == null) _endFly();
+    _endFly();
   }
 
   void _maybeFly() {
@@ -187,69 +187,83 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final m = cur.move;
     // Only Great and Brilliant get the pill-to-circle celebration.
     if (m == null || !shouldCelebrateMove(c)) return;
-    setState(() => fly = [FlyBadge(c!.label, m.san, c.symbol, m.to, c.color, ++flyId)]);
+    setState(() => fly = [
+          FlyBadge(c!.label, m.san, moveBadgeAsset(c), m.to, c.color, ++flyId)
+        ]);
   }
 
   void _endFly() {
     final marks = _endMarks();
     if (marks.isEmpty) return;
     setState(() => fly = [
-          for (final k in marks)
-            FlyBadge(k.$1, '', k.$2, k.$3, k.$4, ++flyId)
+          for (final k in marks) FlyBadge(k.$1, '', k.$2, k.$3, k.$4, ++flyId)
         ]);
   }
 
-  static const _win = Color(0xFF81B64C), _lose = Color(0xFFFA412D), _draw = Color(0xFF8B8987);
+  static const _win = Color(0xFF81B64C),
+      _lose = Color(0xFFFA412D),
+      _draw = Color(0xFF8B8987);
 
-  /// (title, symbol, king square, colour) for each king at the end of the game:
-  /// draws mark both kings grey, decisive games mark the winner green and the
-  /// loser red with how the game ended.
+  String _endAsset(String kind, String color) =>
+      'assets/badges/${kind}_${color == 'w' ? 'white' : 'black'}.png';
+
+  /// (title, official asset, king square, colour) for each king at a terminal
+  /// position. Variations are detected from the board itself, independent of
+  /// the original game's recorded result.
   List<(String, String, String, Color)> _endMarks() {
-    final fen = main.last.fen;
-    var r = widget.game.result;
-    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') {
-      if (main.last.move?.mate == true) {
-        r = whiteToMove(main.last.move!.fenBefore) ? '1-0' : '0-1';
-      } else {
-        final g = ch.Chess.fromFEN(fen);
-        if (g.in_stalemate || g.in_draw) r = '1/2-1/2';
-      }
-    }
-    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') return [];
+    final atOriginalEnd = varBase == null && pos == main.length - 1;
+    final fen = cur.fen;
+    final position = ch.Chess.fromFEN(fen);
+    final mated = cur.move?.mate == true || position.in_checkmate;
+    final r = terminalResult(fen,
+        recordedResult: atOriginalEnd ? widget.game.result : null);
+    if (r == null) return [];
     final wk = kingSquare(fen, 'w'), bk = kingSquare(fen, 'b');
     if (wk == null || bk == null) return [];
-    final term = (widget.game.termination ?? '').toLowerCase();
+    final term =
+        atOriginalEnd ? (widget.game.termination ?? '').toLowerCase() : '';
     if (r == '1/2-1/2') {
-      final title = term.contains('stalemate') ||
-              ch.Chess.fromFEN(fen).in_stalemate
+      final title = term.contains('stalemate') || position.in_stalemate
           ? 'Stalemate'
           : 'Draw';
-      return [(title, '½', wk, _draw), (title, '½', bk, _draw)];
+      return [
+        (title, _endAsset('draw', 'w'), wk, _draw),
+        (title, _endAsset('draw', 'b'), bk, _draw)
+      ];
     }
     final whiteWon = r == '1-0';
-    final mated = main.last.move?.mate == true;
-    final (loseTitle, loseSym) = mated
-        ? ('Checkmate', '#')
+    final loserColor = whiteWon ? 'b' : 'w';
+    final kind = mated
+        ? 'checkmate'
         : term.contains('time')
-            ? ('Timeout', '⏱')
+            ? 'timeout'
+            : 'resign';
+    final loseTitle = mated
+        ? 'Checkmate'
+        : term.contains('time')
+            ? 'Timeout'
             : term.contains('abandon')
-                ? ('Abandoned', '⚑')
-                : ('Resigned', '⚑');
+                ? 'Abandoned'
+                : 'Resigned';
     return [
-      ('Winner', '♚', whiteWon ? wk : bk, _win),
-      (loseTitle, loseSym, whiteWon ? bk : wk, _lose),
+      ('Winner', 'assets/badges/winner.png', whiteWon ? wk : bk, _win),
+      (loseTitle, _endAsset(kind, loserColor), whiteWon ? bk : wk, _lose),
     ];
   }
 
   Map<String, BadgeInfo> _badges() {
     final out = <String, BadgeInfo>{};
-    if (preview != null) return out;
+    if (preview != null) {
+      if (previewTitle == 'Best was' && previewIdx > 0) {
+        final m = preview![previewIdx - 1];
+        out[m.to] = BadgeInfo('★', kGreen, MoveClass.best);
+      }
+      return out;
+    }
     final c = cur.cls, m = cur.move;
     if (c != null && m != null) out[m.to] = BadgeInfo(c.symbol, c.color, c);
-    if (varBase == null && pos == main.length - 1) {
-      for (final k in _endMarks()) {
-        out[k.$3] = BadgeInfo(k.$2, k.$4);
-      }
+    for (final k in _endMarks()) {
+      out[k.$3] = BadgeInfo('', k.$4, null, k.$2, k.$4);
     }
     return out;
   }
@@ -258,7 +272,9 @@ class _AnalysisPageState extends State<AnalysisPage> {
     if (preview != null) {
       if (previewIdx == 0) return [];
       final m = preview![previewIdx - 1];
-      return tacticalLines(m).map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C))).toList();
+      return tacticalLines(m)
+          .map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C)))
+          .toList();
     }
     final m = cur.move;
     if (m == null) return [];
@@ -267,17 +283,21 @@ class _AnalysisPageState extends State<AnalysisPage> {
         .toList();
   }
 
-  Future<void> userMove(String from, String to) async {
+  Future<void> userMove(String from, String to, String? promotion) async {
     if (preview != null) {
-      setState(() { preview = null; explainText = null; fly = null; });
+      setState(() {
+        preview = null;
+        explainText = null;
+        fly = null;
+      });
       return;
     }
     final base = cur.fen;
-    final piece = parseBoard(base)[from];
-    final promo =
-        piece?[1] == 'p' && (to[1] == '8' || to[1] == '1') ? 'q' : null;
-    final m = applyMove(
-        base, {'from': from, 'to': to, if (promo != null) 'promotion': promo});
+    final m = applyMove(base, {
+      'from': from,
+      'to': to,
+      if (promotion != null) 'promotion': promotion
+    });
     if (m == null) return;
     Sfx.forMove(m);
     // Following the real game? just step forward.
@@ -300,12 +320,16 @@ class _AnalysisPageState extends State<AnalysisPage> {
       moveKey++;
       explainText = null;
     });
+    _endFly();
     final before = line[pos - 1];
     final ok = await _ensure(before);
     final afterOk = await _ensure(node);
     if (!mounted || !ok || !afterOk) return;
     setState(() => node.cls = classify(m, before.eval!, node.eval!, 99));
-    if (cur == node) _maybeFly();
+    if (cur == node) {
+      _maybeFly();
+      _endFly();
+    }
   }
 
   Future<void> showBest() async {
@@ -400,12 +424,51 @@ class _AnalysisPageState extends State<AnalysisPage> {
       ? (previewIdx == 0 ? null : preview![previewIdx - 1])
       : cur.move;
 
-  void back() => preview != null ? previewStep(-1) : go(pos - 1);
-  void fwd() => preview != null ? previewStep(1) : go(pos + 1);
+  void _closePreview({bool replayMove = false}) {
+    setState(() {
+      preview = null;
+      previewIdx = 0;
+      explainText = null;
+      fly = null;
+      moveKey++;
+    });
+    if (replayMove && cur.move != null) Sfx.forMove(cur.move!);
+    _maybeFly();
+    _endFly();
+  }
+
+  void back() {
+    if (preview == null) return go(pos - 1);
+    if (previewIdx > 0) {
+      previewStep(-1);
+    } else {
+      setState(() {
+        preview = null;
+        explainText = null;
+        fly = null;
+      });
+      go(pos - 1);
+    }
+  }
+
+  void fwd() {
+    if (preview == null) return go(pos + 1);
+    if (previewIdx == 0) {
+      // Leaving the alternative at its starting position returns to the real
+      // game move, so Back then Next never requires a separate close button.
+      _closePreview(replayMove: true);
+    } else if (previewIdx < preview!.length) {
+      previewStep(1);
+    } else {
+      _closePreview(replayMove: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width > 900;
+    final size = MediaQuery.of(context).size;
+    final wide =
+        size.width > 900 || (size.width > size.height && size.width > 650);
     final evalNode = preview != null ? previewEval : cur.eval;
     final board = ChessBoard(
       fen: boardFen,
@@ -452,63 +515,19 @@ class _AnalysisPageState extends State<AnalysisPage> {
 
     final boardColumn = Column(
       mainAxisSize: MainAxisSize.min,
-      children: [top, Flexible(child: LayoutBuilder(builder: (context, c) {
-        final size = min(c.maxWidth, c.maxHeight + 32);
-        return Align(alignment: Alignment.topCenter,
-            child: SizedBox(width: size, height: size - 32, child: boardRow));
-      })), bottom],
-    );
-
-    final side = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (reviewing)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(children: [
-              Text('Analysing… $analysed / ${main.length}',
-                  style: const TextStyle(color: Colors.white70)),
-              const SizedBox(height: 6),
-              LinearProgressIndicator(
-                  value: analysed / main.length,
-                  color: kGreen,
-                  backgroundColor: kPanel2),
-            ]),
-          ),
-        if (!reviewing && !done)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(children: [
-              const Expanded(
-                  child: Text('Some positions could not be analysed.',
-                      style: TextStyle(color: Colors.white70))),
-              TextButton.icon(
-                  onPressed: _analyse,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry')),
-            ]),
-          ),
-        _coach(),
-        const SizedBox(height: 10),
-        if (done && pos != 0)
-          Row(children: [
-            _accCard(widget.game.white, accuracy(true), true),
-            const SizedBox(width: 8),
-            _accCard(widget.game.black, accuracy(false), false),
-          ]),
-        const SizedBox(height: 10),
-        if (pos == 0 && preview == null)
-          Expanded(child: _summary())
-        else ...[
-          SizedBox(
-              height: 90,
-              child: EvalGraph(nodes: main, pos: varBase ?? pos, onTap: go)),
-          const SizedBox(height: 10),
-          Expanded(child: _moveTable()),
-        ],
-        _controls(),
+        top,
+        Flexible(child: LayoutBuilder(builder: (context, c) {
+          final size = min(c.maxWidth, c.maxHeight + 32);
+          return Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(width: size, height: size - 32, child: boardRow));
+        })),
+        bottom
       ],
     );
+
+    final side = _side(wide);
 
     return Scaffold(
       backgroundColor: kBg,
@@ -556,23 +575,86 @@ class _AnalysisPageState extends State<AnalysisPage> {
                               SizedBox(width: 400, child: side),
                             ]),
                       )
-                    : Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Column(children: [
-                          SizedBox(
-                              height: min(
-                                  MediaQuery.of(context).size.width + 40,
-                                  MediaQuery.of(context).size.height * 0.48),
-                              child: boardColumn),
-                          const SizedBox(height: 6),
-                          Expanded(child: side),
-                        ]),
+                    : ListView(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        children: [
+                          SizedBox(height: size.width + 30, child: boardColumn),
+                          const SizedBox(height: 8),
+                          side,
+                        ],
                       ),
               ),
             ]),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _side(bool wide) {
+    final progress = [
+      if (reviewing)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(children: [
+            Text('Analysing… $analysed / ${main.length}',
+                style: const TextStyle(color: Colors.white70)),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(
+                value: main.isEmpty ? 0 : analysed / main.length,
+                color: kGreen,
+                backgroundColor: kPanel2),
+          ]),
+        ),
+      if (!reviewing && !done)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(children: [
+            const Expanded(
+                child: Text('Some positions could not be analysed.',
+                    style: TextStyle(color: Colors.white70))),
+            TextButton.icon(
+                onPressed: _analyse,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry')),
+          ]),
+        ),
+      _coach(),
+      const SizedBox(height: 10),
+      if (done && pos != 0)
+        Row(children: [
+          _accCard(widget.game.white, accuracy(true), true),
+          const SizedBox(width: 8),
+          _accCard(widget.game.black, accuracy(false), false),
+        ]),
+      const SizedBox(height: 10),
+    ];
+    if (!wide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...progress,
+          if (pos == 0 && preview == null)
+            SizedBox(height: 500, child: _summary()),
+          _controls(),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ...progress,
+        if (pos == 0 && preview == null)
+          Expanded(child: _summary())
+        else ...[
+          SizedBox(
+              height: 90,
+              child: EvalGraph(nodes: main, pos: varBase ?? pos, onTap: go)),
+          const SizedBox(height: 10),
+          Expanded(child: _moveTable()),
+        ],
+        _controls(),
+      ],
     );
   }
 
@@ -682,6 +764,10 @@ class _AnalysisPageState extends State<AnalysisPage> {
     MoveClass? c;
     EngineResult? e;
     if (preview != null) {
+      if (previewTitle == 'Best was' && previewIdx > 0) {
+        c = MoveClass.best;
+        e = previewEval;
+      }
       final sans = preview!.map((m) => m.san).toList();
       text = explainText ??
           '$previewTitle ${numberedLine(preview!.first.fenBefore, sans)}';
@@ -756,26 +842,14 @@ class _AnalysisPageState extends State<AnalysisPage> {
               ]),
               const SizedBox(height: 8),
               Row(children: [
-                if (preview == null && cur.move != null)
+                if (preview == null && shouldShowBest(cur.cls))
                   _pill('Best', Icons.star, kGreen, showBest),
                 if (preview == null && cur.move != null)
                   _pill('Explain', Icons.lightbulb, const Color(0xFF5C8BB0),
                       explain),
                 if (preview != null) ...[
-                  _pill('', Icons.chevron_left, Colors.black54,
-                      () => previewStep(-1)),
-                  _pill('', Icons.chevron_right, Colors.black54,
-                      () => previewStep(1)),
-                  _pill(
-                      'Back to game',
-                      Icons.close,
-                      Colors.black54,
-                      () => setState(() {
-                            preview = null;
-                            explainText = null;
-                            fly = null;
-                            moveKey++;
-                          })),
+                  _pill('', Icons.chevron_left, Colors.black54, back),
+                  _pill('', Icons.chevron_right, Colors.black54, fwd),
                 ],
               ]),
             ]),
