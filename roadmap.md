@@ -3,9 +3,10 @@
 - [x] Saved accounts, refresh, PGN import, nicer games screen
 - [x] Celebration animation only for Great/Brilliant/game end (both kings)
 - [x] Run tests, rebuild web + apk + exe zip
-- [ ] Install uploaded official move/end icons and correct Great png
-- [ ] Rework celebrations: square tint, larger badges, bold adaptive pill, continuous symbol morph
-- [ ] Fix Best preview flow, selection toggle, illegal feedback, promotion choices
-- [ ] Maximize Android review board, bottom training actions, two-stage hints
-- [ ] Polish UI with Chess.com/Lichess logos and darker dark squares
+- [x] Install uploaded official move/end icons and correct Great png
+- [x] Rework celebrations: square tint, larger badges, bold adaptive pill, continuous symbol morph
+- [x] Fix Best preview flow, selection toggle, illegal feedback, promotion choices
+- [x] Maximize Android review board, bottom training actions, two-stage hints
+- [x] Polish UI with Chess.com/Lichess logos and darker dark squares
 - [ ] Add regression tests, browser-check desktop/mobile flows, rebuild APK + Windows zip
+- [ ] Confirm remix next step after rebuild: install and test the updated apps
