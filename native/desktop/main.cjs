@@ -6,6 +6,7 @@ app.whenReady().then(() => {
   const root = path.join(__dirname, 'web');
   protocol.handle('app', (req) => {
     let p = decodeURIComponent(new URL(req.url).pathname);
+    if (p.startsWith('/chess/')) p = p.slice(6);
     if (p === '/' || p === '') p = '/index.html';
     return net.fetch(pathToFileURL(path.join(root, p)).toString());
   });

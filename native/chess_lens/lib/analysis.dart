@@ -9,6 +9,7 @@ class Node {
   final String fen;
   EngineResult? eval;
   MoveClass? cls;
+  bool failed = false;
   final bool variation;
   Node(this.fen, this.move, {this.variation = false});
 }
@@ -36,6 +37,10 @@ class _AnalysisPageState extends State<AnalysisPage> {
   int pos = 0;
   int analysed = 0;
   bool done = false;
+  bool reviewing = true;
+  final requests = <Node, Future<bool>>{};
+  EngineResult? previewEval;
+
   late bool flipped = widget.flipped;
   int moveKey = 0;
   FlyBadge? fly;
@@ -47,41 +52,97 @@ class _AnalysisPageState extends State<AnalysisPage> {
   String? explainText;
   final focus = FocusNode();
 
-  List<Node> get line => varBase == null ? main : [...main.take(varBase! + 1), ...variation];
+  List<Node> get line =>
+      varBase == null ? main : [...main.take(varBase! + 1), ...variation];
   Node get cur => line[pos];
 
   @override
   void initState() {
     super.initState();
-    main.add(Node(startFen, null));
-    for (final m in parsePgn(widget.game.pgn)) {
+    final moves = parsePgn(widget.game.pgn);
+    main.add(Node(moves.isEmpty ? startFen : moves.first.fenBefore, null));
+    for (final m in moves) {
       main.add(Node(m.fenAfter, m));
     }
     _analyse();
   }
 
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
+  }
+
+  Future<bool> _ensure(Node node) {
+    if (node.eval != null) return Future.value(true);
+    return requests[node] ??=
+        _loadNode(node).whenComplete(() => requests.remove(node));
+  }
+
+  Future<bool> _loadNode(Node node) async {
+    try {
+      final result = await evaluate(node.fen);
+      if (!mounted) return false;
+      setState(() {
+        node.eval = result;
+        node.failed = false;
+        _refreshGrades();
+      });
+      return true;
+    } catch (_) {
+      if (mounted) setState(() => node.failed = true);
+      return false;
+    }
+  }
+
+  void _refreshGrades() {
+    analysed = main.where((n) => n.eval != null).length;
+    for (var i = 1; i < main.length; i++) {
+      final before = main[i - 1].eval, after = main[i].eval, m = main[i].move;
+      if (before == null || after == null || m == null) continue;
+      final prior = i >= 2 ? main[i - 2].eval : null;
+      final previousMove = main[i - 1].move;
+      final prevLoss = prior != null && previousMove != null
+          ? moveLoss(previousMove, prior, before)
+          : 0.0;
+      main[i].cls =
+          isBookSequence(main.skip(1).take(i).map((n) => n.move!).toList())
+              ? MoveClass.book
+              : classify(m, before, after, i - 1, prevOpponentLoss: prevLoss);
+    }
+    done = analysed == main.length;
+  }
+
   Future<void> _analyse() async {
-    // a few in parallel to keep it quick
-    final queue = List.generate(main.length, (i) => i);
+    if (mounted) setState(() => reviewing = true);
+    final queue = main.where((n) => n.eval == null).toList();
     Future<void> worker() async {
       while (queue.isNotEmpty && mounted) {
-        final i = queue.removeAt(0);
-        main[i].eval = await evaluate(main[i].fen);
-        if (mounted) setState(() => analysed++);
+        await _ensure(queue.removeAt(0));
       }
     }
-    await Future.wait(List.generate(4, (_) => worker()));
-    for (var i = 1; i < main.length; i++) {
-      final prevLoss = i >= 2 ? moveLoss(main[i - 1].move!, main[i - 2].eval!, main[i - 1].eval!) : 0.0;
-      main[i].cls = classify(main[i].move!, main[i - 1].eval!, main[i].eval!, i - 1, prevOpponentLoss: prevLoss);
-    }
-    if (mounted) setState(() => done = true);
+
+    // Avoid overwhelming the remote engine, and keep successful positions on retry.
+    await Future.wait(List.generate(2, (_) => worker()));
+    if (mounted) setState(() => reviewing = false);
+  }
+
+  Future<void> _updatePreviewEval() async {
+    final fen = boardFen;
+    setState(() => previewEval = null);
+    try {
+      final result = await evaluate(fen);
+      if (mounted && preview != null && boardFen == fen)
+        setState(() => previewEval = result);
+    } catch (_) {}
   }
 
   double accuracy(bool white) {
     final losses = <double>[];
     for (var i = 1; i < main.length; i++) {
-      if (whiteToMove(main[i - 1].fen) == white && main[i].eval != null && main[i - 1].eval != null) {
+      if (whiteToMove(main[i - 1].fen) == white &&
+          main[i].eval != null &&
+          main[i - 1].eval != null) {
         losses.add(moveLoss(main[i].move!, main[i - 1].eval!, main[i].eval!));
       }
     }
@@ -95,6 +156,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
     setState(() {
       preview = null;
       explainText = null;
+      fly = null;
       if (varBase != null && p <= varBase!) {
         varBase = null;
         variation.clear();
@@ -113,15 +175,14 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final c = cur.cls;
     final m = cur.move;
     if (m == null || c == null) return;
-    if (c == MoveClass.brilliant || c == MoveClass.great) {
-      setState(() => fly = FlyBadge(c.label, m.san, c.symbol, m.to, c.color, ++flyId));
-    }
+    setState(() => fly = FlyBadge(c.label, m.san, c.symbol, m.to, c.color, ++flyId));
   }
 
   void _endFly() {
     final info = _endInfo();
     if (info == null) return;
-    setState(() => fly = FlyBadge(info.$1, info.$2, info.$3, info.$4, info.$5, ++flyId));
+    setState(() =>
+        fly = FlyBadge(info.$1, info.$2, info.$3, info.$4, info.$5, ++flyId));
   }
 
   /// (title, subtitle, symbol, square, colour) for the game result.
@@ -129,20 +190,33 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final r = widget.game.result;
     if (r != '1-0' && r != '0-1' && r != '1/2-1/2') return null;
     final fen = main.last.fen;
-    if (r == '1/2-1/2') return ('Draw', '½-½', '½', kingSquare(fen, 'w') ?? 'e1', Colors.grey);
+    if (r == '1/2-1/2')
+      return ('Draw', '½-½', '½', kingSquare(fen, 'w') ?? 'e1', Colors.grey);
     final winner = r == '1-0' ? 'w' : 'b';
     final mated = main.last.move?.mate == true;
     final term = (widget.game.termination ?? '').toLowerCase();
-    final how = mated ? 'by checkmate' : term.contains('time') ? 'on time' : term.contains('resign') ? 'by resignation' : '';
+    final how = mated
+        ? 'by checkmate'
+        : term.contains('time')
+            ? 'on time'
+            : term.contains('resign')
+                ? 'by resignation'
+                : '';
     final name = winner == 'w' ? widget.game.white : widget.game.black;
-    return ('$name wins', how, '♚', kingSquare(fen, winner) ?? 'e1', const Color(0xFF81B64C));
+    return (
+      '$name wins',
+      how,
+      '♚',
+      kingSquare(fen, winner) ?? 'e1',
+      const Color(0xFF81B64C)
+    );
   }
 
   Map<String, BadgeInfo> _badges() {
     final out = <String, BadgeInfo>{};
     if (preview != null) return out;
     final c = cur.cls, m = cur.move;
-    if (c != null && m != null) out[m.to] = BadgeInfo(c.symbol, c.color);
+    if (c != null && m != null) out[m.to] = BadgeInfo(c.symbol, c.color, c);
     if (varBase == null && pos == main.length - 1) {
       final info = _endInfo();
       if (info != null) {
@@ -151,7 +225,9 @@ class _AnalysisPageState extends State<AnalysisPage> {
         if (r != '1/2-1/2') {
           final loser = r == '1-0' ? 'b' : 'w';
           final k = kingSquare(main.last.fen, loser);
-          if (k != null) out[k] = BadgeInfo(main.last.move?.mate == true ? '#' : '⚑', const Color(0xFFFA412D));
+          if (k != null)
+            out[k] = BadgeInfo(main.last.move?.mate == true ? '#' : '⚑',
+                const Color(0xFFFA412D));
         } else {
           final k = kingSquare(main.last.fen, 'b');
           if (k != null) out[k] = const BadgeInfo('½', Colors.grey);
@@ -165,36 +241,32 @@ class _AnalysisPageState extends State<AnalysisPage> {
     if (preview != null) {
       if (previewIdx == 0) return [];
       final m = preview![previewIdx - 1];
-      return [Arrow(m.from, m.to, const Color(0xCC81B64C))];
+      return tacticalLines(m).map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C))).toList();
     }
     final m = cur.move;
     if (m == null) return [];
-    final b = parseBoard(m.fenAfter);
-    final me = m.fenBefore.split(' ')[1];
-    final out = <Arrow>[];
-    for (final s in attacksFrom(b, m.to)) {
-      final p = b[s];
-      if (p != null && p[0] != me && p[1] != 'k') out.add(Arrow(m.to, s, const Color(0xB3E06C3C)));
-      if (p == null && ['d4', 'e4', 'd5', 'e5'].contains(s) && m.piece != 'p') {
-        out.add(Arrow(m.to, s, const Color(0x9948A0DC)));
-      }
-    }
-    return out.take(3).toList();
+    return tacticalLines(m)
+        .map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C)))
+        .toList();
   }
 
   Future<void> userMove(String from, String to) async {
-    final base = preview != null ? preview![previewIdx == 0 ? 0 : previewIdx - 1].fenAfter : cur.fen;
     if (preview != null) {
-      setState(() => preview = null);
-      if (previewIdx > 0) return; // keep it simple: leave preview first
+      setState(() { preview = null; explainText = null; fly = null; });
+      return;
     }
+    final base = cur.fen;
     final piece = parseBoard(base)[from];
-    final promo = piece?[1] == 'p' && (to[1] == '8' || to[1] == '1') ? 'q' : null;
-    final m = applyMove(base, {'from': from, 'to': to, if (promo != null) 'promotion': promo});
+    final promo =
+        piece?[1] == 'p' && (to[1] == '8' || to[1] == '1') ? 'q' : null;
+    final m = applyMove(
+        base, {'from': from, 'to': to, if (promo != null) 'promotion': promo});
     if (m == null) return;
     Sfx.forMove(m);
     // Following the real game? just step forward.
-    if (varBase == null && pos + 1 < main.length && main[pos + 1].move!.uci == m.uci) {
+    if (varBase == null &&
+        pos + 1 < main.length &&
+        main[pos + 1].move!.uci == m.uci) {
       go(pos + 1);
       return;
     }
@@ -212,47 +284,64 @@ class _AnalysisPageState extends State<AnalysisPage> {
       explainText = null;
     });
     final before = line[pos - 1];
-    before.eval ??= await evaluate(before.fen);
-    node.eval = await evaluate(node.fen);
-    node.cls = classify(m, before.eval!, node.eval!, 99); // variations are not book / not scored
-    if (mounted) setState(() {});
-    _maybeFly();
+    final ok = await _ensure(before);
+    final afterOk = await _ensure(node);
+    if (!mounted || !ok || !afterOk) return;
+    setState(() => node.cls = classify(m, before.eval!, node.eval!, 99));
+    if (cur == node) _maybeFly();
   }
 
-  void showBest() {
+  Future<void> showBest() async {
     if (pos == 0) return;
-    final before = line[pos - 1];
+    final node = cur, before = line[pos - 1];
+    final ok = await _ensure(before);
+    if (!mounted || cur != node || !ok) return;
     final e = before.eval;
-    if (e == null || e.best.isEmpty) return;
-    _startPreview(before.fen, e.line.isEmpty ? [e.best] : e.line.take(1).toList(), 'Best was');
+    if (e == null || e.best.isEmpty) {
+      setState(() => explainText = 'This position has no legal moves.');
+      return;
+    }
+    _startPreview(before.fen, [e.best], 'Best was');
   }
 
-  void explain() {
+  Future<void> explain() async {
     if (pos == 0) return;
     final before = line[pos - 1], node = cur;
+    final ok = await _ensure(before);
+    final afterOk = await _ensure(node);
+    if (!mounted || cur != node || !ok || !afterOk) return;
     final m = node.move!, eb = before.eval, ea = node.eval;
     if (eb == null || ea == null) return;
-    final cls = node.cls ?? MoveClass.good;
+    node.cls ??= classify(m, eb, ea, 99);
+    final cls = node.cls!;
     final b = StringBuffer(coachLine(cls, m.san))..write(' ');
     b.write(describeIdea(m));
     final bestSan = sanLine(before.fen, [eb.best], max: 1);
     if (cls.isBad) {
       final refute = sanLine(node.fen, ea.line, max: 6);
       b.write(' The eval goes from ${eb.label} to ${ea.label}.');
-      if (refute.isNotEmpty) b.write(' Your opponent can answer with ${refute.first}, for example: ${numberedLine(node.fen, refute)}.');
-      if (bestSan.isNotEmpty) b.write(' Instead, ${bestSan.first} was stronger.');
+      if (refute.isNotEmpty)
+        b.write(
+            ' Your opponent can answer with ${refute.first}, for example: ${numberedLine(node.fen, refute)}.');
+      if (bestSan.isNotEmpty)
+        b.write(' Instead, ${bestSan.first} was stronger.');
       setState(() => explainText = b.toString());
-      _startPreview(node.fen, ea.line.take(6).toList(), 'Why it fails', keepText: true);
+      _startPreview(node.fen, ea.line.take(6).toList(), 'Why it fails',
+          keepText: true);
     } else {
       final follow = sanLine(node.fen, ea.line, max: 6);
       b.write(' The position stays at ${ea.label}.');
-      if (follow.isNotEmpty) b.write(' The likely continuation is ${numberedLine(node.fen, follow)}.');
+      if (follow.isNotEmpty)
+        b.write(
+            ' The likely continuation is ${numberedLine(node.fen, follow)}.');
       setState(() => explainText = b.toString());
-      _startPreview(node.fen, ea.line.take(6).toList(), 'Engine line', keepText: true);
+      _startPreview(node.fen, ea.line.take(6).toList(), 'Engine line',
+          keepText: true);
     }
   }
 
-  void _startPreview(String fen, List<String> ucis, String title, {bool keepText = false}) {
+  void _startPreview(String fen, List<String> ucis, String title,
+      {bool keepText = false}) {
     final moves = <PlayedMove>[];
     var f = fen;
     for (final u in ucis) {
@@ -270,6 +359,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
       moveKey++;
     });
     Sfx.forMove(moves.first);
+    _updatePreviewEval();
   }
 
   void previewStep(int d) {
@@ -281,12 +371,17 @@ class _AnalysisPageState extends State<AnalysisPage> {
       moveKey++;
     });
     if (d > 0) Sfx.forMove(preview![n - 1]);
+    _updatePreviewEval();
   }
 
   String get boardFen => preview != null
-      ? (previewIdx == 0 ? preview!.first.fenBefore : preview![previewIdx - 1].fenAfter)
+      ? (previewIdx == 0
+          ? preview!.first.fenBefore
+          : preview![previewIdx - 1].fenAfter)
       : cur.fen;
-  PlayedMove? get boardMove => preview != null ? (previewIdx == 0 ? null : preview![previewIdx - 1]) : cur.move;
+  PlayedMove? get boardMove => preview != null
+      ? (previewIdx == 0 ? null : preview![previewIdx - 1])
+      : cur.move;
 
   void back() => preview != null ? previewStep(-1) : go(pos - 1);
   void fwd() => preview != null ? previewStep(1) : go(pos + 1);
@@ -294,10 +389,11 @@ class _AnalysisPageState extends State<AnalysisPage> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width > 900;
-    final evalNode = preview != null ? null : cur.eval;
+    final evalNode = preview != null ? previewEval : cur.eval;
     final board = ChessBoard(
       fen: boardFen,
       lastMove: boardMove,
+      highlightColor: preview == null ? cur.cls?.color : kGreen,
       moveKey: moveKey,
       arrows: _arrows(),
       badges: _badges(),
@@ -309,7 +405,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        EvalBar(eval: evalNode ?? (preview != null ? null : null), flipped: flipped),
+        EvalBar(eval: evalNode, flipped: flipped),
         const SizedBox(width: 6),
         Flexible(child: board),
       ],
@@ -320,48 +416,79 @@ class _AnalysisPageState extends State<AnalysisPage> {
             Container(
               width: 26,
               height: 26,
-              decoration: BoxDecoration(color: white ? Colors.white : Colors.black, borderRadius: BorderRadius.circular(4)),
+              decoration: BoxDecoration(
+                  color: white ? Colors.white : Colors.black,
+                  borderRadius: BorderRadius.circular(4)),
             ),
             const SizedBox(width: 8),
             Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-            if (elo != null) Text('  ($elo)', style: const TextStyle(color: Colors.white54)),
+            if (elo != null)
+              Text('  ($elo)', style: const TextStyle(color: Colors.white54)),
           ]),
         );
-    final top = flipped ? players(widget.game.white, widget.game.whiteElo, true) : players(widget.game.black, widget.game.blackElo, false);
-    final bottom = flipped ? players(widget.game.black, widget.game.blackElo, false) : players(widget.game.white, widget.game.whiteElo, true);
+    final top = flipped
+        ? players(widget.game.white, widget.game.whiteElo, true)
+        : players(widget.game.black, widget.game.blackElo, false);
+    final bottom = flipped
+        ? players(widget.game.black, widget.game.blackElo, false)
+        : players(widget.game.white, widget.game.whiteElo, true);
 
     final boardColumn = Column(
       mainAxisSize: MainAxisSize.min,
-      children: [top, Flexible(child: boardRow), bottom],
+      children: [top, Flexible(child: LayoutBuilder(builder: (context, c) {
+        final size = min(c.maxWidth, c.maxHeight + 32);
+        return Align(alignment: Alignment.topCenter,
+            child: SizedBox(width: size, height: size - 32, child: boardRow));
+      })), bottom],
     );
 
     final side = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!done)
+        if (reviewing)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Column(children: [
-              Text('Analysing… $analysed / ${main.length}', style: const TextStyle(color: Colors.white70)),
+              Text('Analysing… $analysed / ${main.length}',
+                  style: const TextStyle(color: Colors.white70)),
               const SizedBox(height: 6),
-              LinearProgressIndicator(value: analysed / main.length, color: kGreen, backgroundColor: kPanel2),
+              LinearProgressIndicator(
+                  value: analysed / main.length,
+                  color: kGreen,
+                  backgroundColor: kPanel2),
+            ]),
+          ),
+        if (!reviewing && !done)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              const Expanded(
+                  child: Text('Some positions could not be analysed.',
+                      style: TextStyle(color: Colors.white70))),
+              TextButton.icon(
+                  onPressed: _analyse,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry')),
             ]),
           ),
         _coach(),
         const SizedBox(height: 10),
-        if (done)
+        if (done && pos != 0)
           Row(children: [
             _accCard(widget.game.white, accuracy(true), true),
             const SizedBox(width: 8),
             _accCard(widget.game.black, accuracy(false), false),
           ]),
         const SizedBox(height: 10),
-        SizedBox(
-          height: 90,
-          child: EvalGraph(nodes: main, pos: varBase ?? pos, onTap: go),
-        ),
-        const SizedBox(height: 10),
-        Expanded(child: _moveTable()),
+        if (pos == 0 && preview == null)
+          Expanded(child: _summary())
+        else ...[
+          SizedBox(
+              height: 90,
+              child: EvalGraph(nodes: main, pos: varBase ?? pos, onTap: go)),
+          const SizedBox(height: 10),
+          Expanded(child: _moveTable()),
+        ],
         _controls(),
       ],
     );
@@ -374,18 +501,25 @@ class _AnalysisPageState extends State<AnalysisPage> {
             const SingleActivator(LogicalKeyboardKey.arrowLeft): back,
             const SingleActivator(LogicalKeyboardKey.arrowRight): fwd,
             const SingleActivator(LogicalKeyboardKey.arrowUp): () => go(0),
-            const SingleActivator(LogicalKeyboardKey.arrowDown): () => go(line.length - 1),
-            const SingleActivator(LogicalKeyboardKey.keyF): () => setState(() => flipped = !flipped),
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                go(line.length - 1),
+            const SingleActivator(LogicalKeyboardKey.keyF): () =>
+                setState(() => flipped = !flipped),
           },
           child: Focus(
             autofocus: true,
             focusNode: focus,
             child: Column(children: [
               Row(children: [
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back)),
+                IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.arrow_back)),
                 Expanded(
-                  child: Text('${widget.game.white} vs ${widget.game.black}  ·  ${widget.game.result}',
-                      overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  child: Text(
+                      '${widget.game.white} vs ${widget.game.black}  ·  ${widget.game.result}',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 16)),
                 ),
                 IconButton(
                     tooltip: 'Flip board',
@@ -396,16 +530,23 @@ class _AnalysisPageState extends State<AnalysisPage> {
                 child: wide
                     ? Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Expanded(flex: 3, child: Center(child: boardColumn)),
-                          const SizedBox(width: 18),
-                          SizedBox(width: 400, child: side),
-                        ]),
+                        child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                  flex: 3, child: Center(child: boardColumn)),
+                              const SizedBox(width: 18),
+                              SizedBox(width: 400, child: side),
+                            ]),
                       )
                     : Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: Column(children: [
-                          boardColumn,
+                          SizedBox(
+                              height: min(
+                                  MediaQuery.of(context).size.width + 40,
+                                  MediaQuery.of(context).size.height * 0.48),
+                              child: boardColumn),
                           const SizedBox(height: 6),
                           Expanded(child: side),
                         ]),
@@ -418,18 +559,102 @@ class _AnalysisPageState extends State<AnalysisPage> {
     );
   }
 
+  Widget _summary() {
+    int count(MoveClass grade, bool white) => main
+        .skip(1)
+        .where((n) =>
+            n.cls == grade &&
+            n.move != null &&
+            whiteToMove(n.move!.fenBefore) == white)
+        .length;
+    const order = [
+      MoveClass.brilliant,
+      MoveClass.great,
+      MoveClass.book,
+      MoveClass.best,
+      MoveClass.excellent,
+      MoveClass.good,
+      MoveClass.inaccuracy,
+      MoveClass.mistake,
+      MoveClass.miss,
+      MoveClass.blunder
+    ];
+    return Column(children: [
+      Expanded(
+          child: ListView(children: [
+        Row(children: [
+          const Expanded(child: Text('Players')),
+          Expanded(
+              child: Text(widget.game.white,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis)),
+          Expanded(
+              child: Text(widget.game.black,
+                  textAlign: TextAlign.center, overflow: TextOverflow.ellipsis))
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          const Expanded(child: Text('Accuracy')),
+          Expanded(
+              child: Text(done ? accuracy(true).toStringAsFixed(1) : '—',
+                  textAlign: TextAlign.center)),
+          Expanded(
+              child: Text(done ? accuracy(false).toStringAsFixed(1) : '—',
+                  textAlign: TextAlign.center))
+        ]),
+        const Divider(height: 28),
+        for (final grade in order)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7),
+            child: Row(children: [
+              Expanded(
+                  flex: 2,
+                  child: Text(grade.label,
+                      style: const TextStyle(fontWeight: FontWeight.w600))),
+              Expanded(
+                  child: Text('${count(grade, true)}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: grade.color, fontWeight: FontWeight.w800))),
+              MoveBadge(grade, size: 22),
+              Expanded(
+                  child: Text('${count(grade, false)}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: grade.color, fontWeight: FontWeight.w800))),
+            ]),
+          ),
+      ])),
+      SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: main.length > 1 ? () => go(1) : null,
+            child: const Text('Start Review',
+                style: TextStyle(fontWeight: FontWeight.w800)),
+          )),
+    ]);
+  }
+
   Widget _accCard(String name, double acc, bool white) => Expanded(
         child: Container(
           padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(color: kPanel, borderRadius: BorderRadius.circular(10)),
+          decoration: BoxDecoration(
+              color: kPanel, borderRadius: BorderRadius.circular(10)),
           child: Column(children: [
-            Text(name, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+            Text(name,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white60, fontSize: 12)),
             const SizedBox(height: 4),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(color: white ? Colors.white : Colors.black, borderRadius: BorderRadius.circular(6)),
+              decoration: BoxDecoration(
+                  color: white ? Colors.white : Colors.black,
+                  borderRadius: BorderRadius.circular(6)),
               child: Text(acc.toStringAsFixed(1),
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: white ? Colors.black : Colors.white)),
+                  style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: white ? Colors.black : Colors.white)),
             ),
           ]),
         ),
@@ -441,74 +666,99 @@ class _AnalysisPageState extends State<AnalysisPage> {
     EngineResult? e;
     if (preview != null) {
       final sans = preview!.map((m) => m.san).toList();
-      text = explainText ?? '$previewTitle ${numberedLine(preview!.first.fenBefore, sans)}';
-      if (explainText == null) text = '$previewTitle ${sans.first}. ${describeIdea(preview!.first)}';
+      text = explainText ??
+          '$previewTitle ${numberedLine(preview!.first.fenBefore, sans)}';
+      if (explainText == null)
+        text = '$previewTitle ${sans.first}. ${describeIdea(preview!.first)}';
     } else if (cur.move == null) {
-      text = done ? 'Let\'s review this game! Use the arrows to step through the moves.' : 'Reviewing your game…';
+      text = done ? 'Game review ready.' : 'Reviewing your game…';
     } else {
       c = cur.cls;
       e = cur.eval;
-      text = c == null ? '${cur.move!.san}…' : coachLine(c, cur.move!.san);
+      text = explainText ??
+          (cur.failed || (pos > 0 && line[pos - 1].failed)
+              ? 'Analysis unavailable for this position. Retry to see its evaluation.'
+              : c == null
+                  ? '${cur.move!.san} — analysing…'
+                  : coachLine(c, cur.move!.san));
       if (cur.variation) text += ' (your variation — not scored)';
     }
     return TweenAnimationBuilder<double>(
-      key: ValueKey('$pos-$previewIdx-${preview != null}-${explainText != null}'),
+      key: ValueKey(
+          '$pos-$previewIdx-${preview != null}-${explainText != null}'),
       tween: Tween(begin: 0.9, end: 1),
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutBack,
-      builder: (context, v, child) => Transform.scale(scale: v, alignment: Alignment.topLeft, child: child),
+      builder: (context, v, child) =>
+          Transform.scale(scale: v, alignment: Alignment.topLeft, child: child),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(
           width: 52,
           height: 52,
           decoration: const BoxDecoration(
             shape: BoxShape.circle,
-            gradient: LinearGradient(colors: [Color(0xFF81B64C), Color(0xFF3E6A1F)]),
+            gradient:
+                LinearGradient(colors: [Color(0xFF81B64C), Color(0xFF3E6A1F)]),
           ),
-          child: const Icon(Icons.psychology_alt, size: 32, color: Colors.white),
+          child:
+              const Icon(Icons.psychology_alt, size: 32, color: Colors.white),
         ),
         const SizedBox(width: 10),
         Expanded(
           child: Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            decoration: BoxDecoration(
+                color: Colors.white, borderRadius: BorderRadius.circular(12)),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 if (c != null) ...[
-                  CircleAvatar(
-                      radius: 11,
-                      backgroundColor: c.color,
-                      child: Text(c.symbol, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white))),
+                  MoveBadge(c, size: 22),
                   const SizedBox(width: 6),
                 ],
                 Expanded(
                     child: Text(text,
-                        style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600, fontSize: 14))),
+                        style: const TextStyle(
+                            color: Colors.black87,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14))),
                 if (e != null)
                   Container(
                     margin: const EdgeInsets.only(left: 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                         color: e.cp >= 0 ? Colors.white : Colors.black,
                         border: Border.all(color: Colors.black26),
                         borderRadius: BorderRadius.circular(6)),
                     child: Text(e.label,
-                        style: TextStyle(fontWeight: FontWeight.w800, color: e.cp >= 0 ? Colors.black : Colors.white)),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: e.cp >= 0 ? Colors.black : Colors.white)),
                   ),
               ]),
               const SizedBox(height: 8),
               Row(children: [
-                if (preview == null && cur.move != null && c != null && c != MoveClass.best && c != MoveClass.book && c != MoveClass.brilliant && c != MoveClass.great)
+                if (preview == null && cur.move != null)
                   _pill('Best', Icons.star, kGreen, showBest),
-                if (preview == null && cur.move != null && c != null) _pill('Explain', Icons.lightbulb, const Color(0xFF5C8BB0), explain),
+                if (preview == null && cur.move != null)
+                  _pill('Explain', Icons.lightbulb, const Color(0xFF5C8BB0),
+                      explain),
                 if (preview != null) ...[
-                  _pill('', Icons.chevron_left, Colors.black54, () => previewStep(-1)),
-                  _pill('', Icons.chevron_right, Colors.black54, () => previewStep(1)),
-                  _pill('Back to game', Icons.close, Colors.black54, () => setState(() {
-                        preview = null;
-                        explainText = null;
-                        moveKey++;
-                      })),
+                  _pill('', Icons.chevron_left, Colors.black54,
+                      () => previewStep(-1)),
+                  _pill('', Icons.chevron_right, Colors.black54,
+                      () => previewStep(1)),
+                  _pill(
+                      'Back to game',
+                      Icons.close,
+                      Colors.black54,
+                      () => setState(() {
+                            preview = null;
+                            explainText = null;
+                            fly = null;
+                            moveKey++;
+                          })),
                 ],
               ]),
             ]),
@@ -518,7 +768,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
     );
   }
 
-  Widget _pill(String label, IconData icon, Color col, VoidCallback onTap) => Padding(
+  Widget _pill(String label, IconData icon, Color col, VoidCallback onTap) =>
+      Padding(
         padding: const EdgeInsets.only(right: 6),
         child: Material(
           color: col,
@@ -532,7 +783,9 @@ class _AnalysisPageState extends State<AnalysisPage> {
                 Icon(icon, size: 16, color: Colors.white),
                 if (label.isNotEmpty) ...[
                   const SizedBox(width: 4),
-                  Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                  Text(label,
+                      style: const TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.w700)),
                 ],
               ]),
             ),
@@ -547,12 +800,18 @@ class _AnalysisPageState extends State<AnalysisPage> {
         color: (i ~/ 2).isEven ? kPanel : kPanel2,
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(children: [
-          SizedBox(width: 40, child: Text(' ${(i + 1) ~/ 2}.', style: const TextStyle(color: Colors.white54))),
+          SizedBox(
+              width: 40,
+              child: Text(' ${(i + 1) ~/ 2}.',
+                  style: const TextStyle(color: Colors.white54))),
           Expanded(child: _moveCell(i)),
-          Expanded(child: i + 1 < main.length ? _moveCell(i + 1) : const SizedBox()),
+          Expanded(
+              child: i + 1 < main.length ? _moveCell(i + 1) : const SizedBox()),
         ]),
       ));
-      if (varBase != null && (varBase == i || varBase == i + 1) && variation.isNotEmpty) {
+      if (varBase != null &&
+          (varBase == i || varBase == i + 1) &&
+          variation.isNotEmpty) {
         rows.add(Container(
           color: const Color(0xFF1E1C1A),
           padding: const EdgeInsets.all(6),
@@ -563,7 +822,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
                 child: Text(
                   '${variation[k].cls?.symbol ?? ''} ${variation[k].move!.san}',
                   style: TextStyle(
-                    color: pos == varBase! + 1 + k ? Colors.white : Colors.white60,
+                    color:
+                        pos == varBase! + 1 + k ? Colors.white : Colors.white60,
                     fontStyle: FontStyle.italic,
                   ),
                 ),
@@ -573,7 +833,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
       }
     }
     return Container(
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), color: kPanel),
+      decoration:
+          BoxDecoration(borderRadius: BorderRadius.circular(8), color: kPanel),
       clipBehavior: Clip.antiAlias,
       child: ListView(children: rows),
     );
@@ -593,15 +854,12 @@ class _AnalysisPageState extends State<AnalysisPage> {
         ),
         child: Row(children: [
           if (n.cls != null)
-            Container(
-              width: 16,
-              height: 16,
-              margin: const EdgeInsets.only(right: 5),
-              decoration: BoxDecoration(color: n.cls!.color, shape: BoxShape.circle),
-              alignment: Alignment.center,
-              child: FittedBox(child: Text(n.cls!.symbol, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900))),
-            ),
-          Flexible(child: Text(n.move!.san, style: const TextStyle(fontWeight: FontWeight.w600))),
+            Padding(
+                padding: const EdgeInsets.only(right: 5),
+                child: MoveBadge(n.cls!, size: 18)),
+          Flexible(
+              child: Text(n.move!.san,
+                  style: const TextStyle(fontWeight: FontWeight.w600))),
         ]),
       ),
     );
@@ -621,8 +879,10 @@ class _AnalysisPageState extends State<AnalysisPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 3),
                 child: FilledButton(
                   style: FilledButton.styleFrom(
-                      backgroundColor: kPanel2, padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+                      backgroundColor: kPanel2,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8))),
                   onPressed: b.$2,
                   child: Icon(b.$1, size: 28, color: Colors.white),
                 ),
@@ -641,9 +901,14 @@ class EvalBar extends StatelessWidget {
     final w = eval == null ? 50.0 : winPct(eval!.cp, true);
     return Container(
       width: 26,
-      decoration: BoxDecoration(color: const Color(0xFF403D39), borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(
+          color: const Color(0xFF403D39),
+          borderRadius: BorderRadius.circular(4)),
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(builder: (context, c) {
+        if (eval == null)
+          return const Center(
+              child: Text('—', style: TextStyle(color: Colors.white70)));
         return Stack(children: [
           AnimatedPositioned(
             duration: const Duration(milliseconds: 450),
@@ -663,7 +928,10 @@ class EvalBar extends StatelessWidget {
               child: Text(
                 eval!.label.replaceAll('+', ''),
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: w >= 50 ? Colors.black : Colors.white),
+                style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    color: w >= 50 ? Colors.black : Colors.white),
               ),
             ),
         ]);
@@ -676,14 +944,20 @@ class EvalGraph extends StatelessWidget {
   final List<Node> nodes;
   final int pos;
   final void Function(int) onTap;
-  const EvalGraph({super.key, required this.nodes, required this.pos, required this.onTap});
+  const EvalGraph(
+      {super.key, required this.nodes, required this.pos, required this.onTap});
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, c) => GestureDetector(
-          onTapDown: (d) => onTap(((d.localPosition.dx / c.maxWidth) * (nodes.length - 1)).round().clamp(0, nodes.length - 1)),
+          onTapDown: (d) => onTap(
+              ((d.localPosition.dx / c.maxWidth) * (nodes.length - 1))
+                  .round()
+                  .clamp(0, nodes.length - 1)),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: CustomPaint(size: Size(c.maxWidth, c.maxHeight), painter: _GraphPainter(nodes, pos)),
+            child: CustomPaint(
+                size: Size(c.maxWidth, c.maxHeight),
+                painter: _GraphPainter(nodes, pos)),
           ),
         ),
       );
@@ -707,17 +981,30 @@ class _GraphPainter extends CustomPainter {
       ..lineTo(s.width, s.height)
       ..close();
     c.drawPath(path, Paint()..color = const Color(0xFFF0F0F0));
-    c.drawLine(Offset(0, s.height / 2), Offset(s.width, s.height / 2), Paint()..color = Colors.black26);
-    c.drawLine(Offset(x(pos), 0), Offset(x(pos), s.height), Paint()..color = const Color(0xFF81B64C)..strokeWidth = 2);
+    c.drawLine(Offset(0, s.height / 2), Offset(s.width, s.height / 2),
+        Paint()..color = Colors.black26);
+    c.drawLine(
+        Offset(x(pos), 0),
+        Offset(x(pos), s.height),
+        Paint()
+          ..color = const Color(0xFF81B64C)
+          ..strokeWidth = 2);
     for (var i = 1; i < nodes.length; i++) {
       final cl = nodes[i].cls;
       if (cl == null) continue;
-      if ([MoveClass.blunder, MoveClass.mistake, MoveClass.brilliant, MoveClass.great, MoveClass.miss].contains(cl)) {
+      if ([
+        MoveClass.blunder,
+        MoveClass.mistake,
+        MoveClass.brilliant,
+        MoveClass.great,
+        MoveClass.miss
+      ].contains(cl)) {
         c.drawCircle(Offset(x(i), y(nodes[i])), 4, Paint()..color = cl.color);
       }
     }
     final p = nodes[min(pos, nodes.length - 1)];
-    c.drawCircle(Offset(x(pos), y(p)), 5, Paint()..color = const Color(0xFF81B64C));
+    c.drawCircle(
+        Offset(x(pos), y(p)), 5, Paint()..color = const Color(0xFF81B64C));
   }
 
   @override

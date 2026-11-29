@@ -1,0 +1,71 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:chess_lens/core.dart';
+
+void main() {
+  test('after e4 e5, back moves the black pawn e5 to e7', () {
+    final moves = parsePgn('1. e4 e5');
+    final transition = boardTransition(moves[1].fenAfter, moves[0].fenAfter, moves[1], moves[0]);
+    expect(moves[1].piece, 'p');
+    expect(transition?.from, 'e5');
+    expect(transition?.to, 'e7');
+    expect(transition?.fenAfter, moves[0].fenAfter);
+  });
+  test('forward e4 moves e2 to e4', () {
+    final move = parsePgn('1. e4').single;
+    expect(boardTransition(startFen, move.fenAfter, null, move)?.uci, 'e2e4');
+  });
+  test('a jump across several moves has no unrelated transition', () {
+    final moves = parsePgn('1. e4 e5');
+    expect(boardTransition(startFen, moves.last.fenAfter, null, moves.last), isNull);
+  });
+  test('failed engine responses never become an equal evaluation', () {
+    expect(() => parseEngineResponse({'success': false}), throwsA(isA<EngineUnavailable>()));
+  });
+  test('missing engine scores are not interpreted as zero', () {
+    expect(() => parseEngineResponse({'success': true, 'bestmove': 'bestmove e2e4'}),
+        throwsA(isA<EngineUnavailable>()));
+  });
+  test('real engine score and best move survive parsing', () {
+    final result = parseEngineResponse({'success': true, 'evaluation': 0.39,
+      'mate': null, 'bestmove': 'bestmove e2e4 ponder e7e5', 'continuation': 'e2e4 e7e5'});
+    expect(result.cp, 0.39);
+    expect(result.best, 'e2e4');
+    expect(result.line, ['e2e4', 'e7e5']);
+  });
+  test('routine e4 centre control has no arrows', () {
+    expect(tacticalLines(parsePgn('1. e4').single), isEmpty);
+  });
+  test('a knight fork draws only its king and queen targets', () {
+    final m = applyUci('8/3q1k2/8/8/8/5N2/8/4K3 w - - 0 1', 'f3e5');
+    expect(m, isNotNull);
+    if (m == null) return;
+    expect(tacticalLines(m).toSet(), {('e5', 'd7'), ('e5', 'f7')});
+  });
+  test('a bishop pin draws the pinned knight and king line', () {
+    final m = applyUci('4k3/3n4/8/8/8/8/8/4KB2 w - - 0 1', 'f1b5');
+    expect(m, isNotNull);
+    if (m == null) return;
+    expect(tacticalLines(m), [('b5', 'd7'), ('d7', 'e8')]);
+  });
+  test('an unknown early move is not automatically a book move', () {
+    expect(isBookSequence(parsePgn('1. h4')), false);
+  });
+  test('promotion preserves the UCI suffix', () {
+    final m = applyUci('7k/P7/8/8/8/8/8/4K3 w - - 0 1', 'a7a8q');
+    expect(m?.uci, 'a7a8q');
+    expect(m?.piece, 'p');
+    expect(m?.promotion, 'q');
+  });
+  test('verified e4 e5 opening is book', () {
+    expect(isBookSequence(parsePgn('1. e4 e5')), true);
+  });
+  test('a one-pawn loss is not labelled good', () {
+    final m = parsePgn('1. h4').single;
+    final grade = classify(m, EngineResult(1.0, null, 'e2e4', []), EngineResult(0.0, null, 'e7e5', []), 0);
+    expect(grade, MoveClass.mistake);
+  });
+  test('a near-best move is excellent instead of good', () {
+    final m = parsePgn('1. d4').single;
+    expect(classify(m, EngineResult(0.4, null, 'e2e4', []), EngineResult(0.35, null, 'e7e5', []), 0), MoveClass.excellent);
+  });
+}

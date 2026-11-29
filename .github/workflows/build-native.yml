@@ -12,11 +12,11 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: subosito/flutter-action@v2
-        with: { channel: stable }
+        with: { channel: stable, flutter-version: "3.38.3" }
       - run: flutter create --platforms=android,windows --org com.chesslens --project-name chess_lens .
-      - run: rm -rf test
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
+      - run: flutter test --concurrency=2
       - run: flutter build apk --release
       - run: cp build/app/outputs/flutter-apk/app-release.apk ChessLens.apk
       - uses: actions/upload-artifact@v4
@@ -27,10 +27,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
-        with: { channel: stable }
+        with: { channel: stable, flutter-version: "3.38.3" }
       - run: flutter create --platforms=android,windows --org com.chesslens --project-name chess_lens .
-      - run: Remove-Item -Recurse -Force test
       - run: flutter pub get
+      - run: flutter test --concurrency=2
       - run: flutter build windows --release
       - run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ChessLens-Windows.zip
       - uses: actions/upload-artifact@v4
