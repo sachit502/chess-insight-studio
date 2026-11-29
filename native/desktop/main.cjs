@@ -13,6 +13,13 @@ app.whenReady().then(() => {
     if (p === '/api/public/engine') {
       return net.fetch('https://stockfish.online/api/s/v2.php' + u.search);
     }
+    if (p === '/api/public/lichess-games') {
+      const user = u.searchParams.get('user') || '';
+      return net.fetch(
+        `https://lichess.org/api/games/user/${encodeURIComponent(user)}?max=20&pgnInJson=true&opening=true`,
+        { headers: { Accept: 'application/x-ndjson', 'User-Agent': session.defaultSession.getUserAgent() } },
+      );
+    }
     if (p.startsWith('/chess/')) p = p.slice(6);
     if (p === '/' || p === '') p = '/index.html';
     return net.fetch(pathToFileURL(path.join(root, p)).toString());

@@ -186,7 +186,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final c = cur.cls;
     final m = cur.move;
     // Only Great and Brilliant get the pill-to-circle celebration.
-    if (m == null || (c != MoveClass.great && c != MoveClass.brilliant)) return;
+    if (m == null || !shouldCelebrateMove(c)) return;
     setState(() => fly = [FlyBadge(c!.label, m.san, c.symbol, m.to, c.color, ++flyId)]);
   }
 
@@ -205,9 +205,17 @@ class _AnalysisPageState extends State<AnalysisPage> {
   /// draws mark both kings grey, decisive games mark the winner green and the
   /// loser red with how the game ended.
   List<(String, String, String, Color)> _endMarks() {
-    final r = widget.game.result;
-    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') return [];
     final fen = main.last.fen;
+    var r = widget.game.result;
+    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') {
+      if (main.last.move?.mate == true) {
+        r = whiteToMove(main.last.move!.fenBefore) ? '1-0' : '0-1';
+      } else {
+        final g = ch.Chess.fromFEN(fen);
+        if (g.in_stalemate || g.in_draw) r = '1/2-1/2';
+      }
+    }
+    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') return [];
     final wk = kingSquare(fen, 'w'), bk = kingSquare(fen, 'b');
     if (wk == null || bk == null) return [];
     final term = (widget.game.termination ?? '').toLowerCase();

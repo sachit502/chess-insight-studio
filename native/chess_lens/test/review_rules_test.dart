@@ -131,4 +131,15 @@ void main() {
     final p = UciParser(true);
     expect(() => engineFromUci(p.feed('bestmove (none)')!), throwsA(isA<EngineUnavailable>()));
   });
+
+  test('only great and brilliant trigger the move celebration animation', () {
+    expect(shouldCelebrateMove(MoveClass.great), isTrue);
+    expect(shouldCelebrateMove(MoveClass.brilliant), isTrue);
+    for (final c in MoveClass.values) {
+      if (c != MoveClass.great && c != MoveClass.brilliant) {
+        expect(shouldCelebrateMove(c), isFalse, reason: '${c.name} must not animate');
+      }
+    }
+    expect(shouldCelebrateMove(null), isFalse);
+  });
 }

@@ -347,9 +347,12 @@ class _GamesPageState extends State<GamesPage> {
                   return;
                 }
                 String tag(String t, String d) => pgnTag(pgn, t).isEmpty ? d : pgnTag(pgn, t);
-                Navigator.pop(ctx, GameInfo(tag('White', 'White'), tag('Black', 'Black'), tag('Result', '*'), pgn, 'PGN',
-                    tag('Date', ''), whiteElo: pgnTag(pgn, 'WhiteElo'), blackElo: pgnTag(pgn, 'BlackElo'),
-                    termination: pgnTag(pgn, 'Termination')));
+                String? opt(String t) => pgnTag(pgn, t).isEmpty ? null : pgnTag(pgn, t);
+                final bodyResult = RegExp(r'(?:^|\s)(1-0|0-1|1/2-1/2)(?:\s|$)').firstMatch(pgn)?.group(1);
+                final res = pgnTag(pgn, 'Result').isNotEmpty ? pgnTag(pgn, 'Result') : (bodyResult ?? '*');
+                Navigator.pop(ctx, GameInfo(tag('White', 'White'), tag('Black', 'Black'), res, pgn, 'PGN',
+                    tag('Date', ''), whiteElo: opt('WhiteElo'), blackElo: opt('BlackElo'),
+                    termination: opt('Termination')));
               },
               child: const Text('Analyze'),
             ),
@@ -388,7 +391,12 @@ class _GamesPageState extends State<GamesPage> {
     final me = active?.user.toLowerCase() ?? '';
     final addRow = [
       SegmentedButton<String>(
-        style: SegmentedButton.styleFrom(backgroundColor: kPanel2, selectedBackgroundColor: kGreen.withValues(alpha: 0.3)),
+        style: SegmentedButton.styleFrom(
+          backgroundColor: kPanel2,
+          foregroundColor: Colors.white70,
+          selectedBackgroundColor: kGreen.withValues(alpha: 0.35),
+          selectedForegroundColor: Colors.white,
+        ),
         segments: const [
           ButtonSegment(value: 'chess.com', label: Text('Chess.com')),
           ButtonSegment(value: 'lichess', label: Text('Lichess')),

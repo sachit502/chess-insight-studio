@@ -311,9 +311,7 @@ Future<EngineResult> evaluate(String fen, {int depth = 12}) async {
       _cache[fen] = res;
       return res;
     }
-  } catch (e) {
-    debugPrint('local engine failed: $e');
-  }
+  } catch (_) {}
   // Two sources, two tries each: one blocked request must not leave a review
   // without an evaluation.
   for (var attempt = 0; attempt < 2; attempt++) {
@@ -327,8 +325,7 @@ Future<EngineResult> evaluate(String fen, {int depth = 12}) async {
         final res = await source();
         _cache[fen] = res;
         return res;
-      } catch (e) {
-        debugPrint('remote engine failed: $e');
+      } catch (_) {
         if (attempt > 0) await Future.delayed(const Duration(milliseconds: 700));
       }
     }
@@ -408,6 +405,10 @@ enum MoveClass {
   const MoveClass(this.label, this.symbol, this.color);
   bool get isBad => index >= MoveClass.inaccuracy.index;
 }
+
+/// Only Great and Brilliant trigger the pill-to-circle move animation.
+bool shouldCelebrateMove(MoveClass? c) =>
+    c == MoveClass.great || c == MoveClass.brilliant;
 
 double moveLoss(PlayedMove m, EngineResult before, EngineResult after) {
   final w = whiteToMove(m.fenBefore);

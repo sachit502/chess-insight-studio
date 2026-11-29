@@ -11,7 +11,10 @@ yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null ||
 $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" >/dev/null
 cd /dev-server/native/chess_lens
 flutter config --android-sdk $ANDROID_HOME >/dev/null
-flutter create --platforms=android,windows,web --org com.chesslens --project-name chess_lens . >/dev/null
+if [ ! -f android/app/build.gradle.kts ]; then
+  flutter create --platforms=android,windows,web --org com.chesslens --project-name chess_lens . >/dev/null
+  rm -f test/widget_test.dart
+fi
 grep -q 'permission.INTERNET' android/app/src/main/AndroidManifest.xml || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
 SF=android/app/src/main/jniLibs/arm64-v8a/libstockfish.so
 if [ ! -f $SF ]; then
