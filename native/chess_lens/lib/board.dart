@@ -369,7 +369,7 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
     );
   }
 
-  Widget _piece(String code) => Image.network(pieceUrl(code), filterQuality: FilterQuality.medium, gaplessPlayback: true);
+  Widget _piece(String code) => Image.network(pieceUrl(code), webHtmlElementStrategy: WebHtmlElementStrategy.fallback, filterQuality: FilterQuality.medium, gaplessPlayback: true);
 }
 
 class _Badge extends StatelessWidget {

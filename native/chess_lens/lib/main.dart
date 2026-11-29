@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -8,7 +9,7 @@ import 'analysis.dart';
 import 'core.dart';
 import 'puzzles.dart';
 
-bool get isDesktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+bool get isDesktop => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,7 +29,7 @@ Future<void> main() async {
         await windowManager.focus();
       },
     );
-  } else {
+  } else if (!kIsWeb) {
     // Android: draw behind the notch / status bar, but keep time, icons & battery visible.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -57,7 +58,7 @@ class ChessLensApp extends StatelessWidget {
             TargetPlatform.windows: ZoomPageTransitionsBuilder(),
           }),
         ),
-        builder: (context, child) => isDesktop
+        builder: (context, child) => isDesktop || kIsWeb
             ? Column(children: [const TitleBar(), Expanded(child: child!)])
             : child!,
         home: const Home(),
@@ -75,12 +76,12 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
   @override
   void initState() {
     super.initState();
-    windowManager.addListener(this);
+    if (isDesktop) windowManager.addListener(this);
   }
 
   @override
   void dispose() {
-    windowManager.removeListener(this);
+    if (isDesktop) windowManager.removeListener(this);
     super.dispose();
   }
 
@@ -96,8 +97,8 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
           height: 36,
           child: Row(children: [
             Expanded(
-              child: DragToMoveArea(
-                child: Row(children: const [
+              child: (isDesktop ? (Widget c) => DragToMoveArea(child: c) : (Widget c) => c)(
+                Row(children: const [
                   SizedBox(width: 12),
                   Icon(Icons.blur_circular, size: 18, color: kGreen),
                   SizedBox(width: 8),
@@ -105,11 +106,12 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
                 ]),
               ),
             ),
-            _btn(Icons.remove, () => windowManager.minimize()),
-            _btn(max ? Icons.filter_none : Icons.crop_square, () async {
+            if (!isDesktop) const SizedBox(width: 140),
+            if (isDesktop) _btn(Icons.remove, () => windowManager.minimize()),
+            if (isDesktop) _btn(max ? Icons.filter_none : Icons.crop_square, () async {
               (await windowManager.isMaximized()) ? windowManager.unmaximize() : windowManager.maximize();
             }),
-            _btn(Icons.close, () => windowManager.close(), danger: true),
+            if (isDesktop) _btn(Icons.close, () => windowManager.close(), danger: true),
           ]),
         ),
       );
