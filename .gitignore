@@ -37,3 +37,4 @@ native/chess_lens/.dart_tool/
 native/desktop/node_modules/
 native/desktop/web/
 native/desktop/out/
+.tools/

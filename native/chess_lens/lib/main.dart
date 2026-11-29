@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 import 'analysis.dart';
 import 'core.dart';
@@ -178,37 +179,96 @@ class GamesPage extends StatefulWidget {
   State<GamesPage> createState() => _GamesPageState();
 }
 
+/// A saved chess.com or lichess account.
+class Account {
+  final String site, user;
+  const Account(this.site, this.user);
+  String get key => '$site:$user';
+  static Account? parse(String s) {
+    final i = s.indexOf(':');
+    return i <= 0 ? null : Account(s.substring(0, i), s.substring(i + 1));
+  }
+}
+
+String pgnTag(String pgn, String t) => RegExp('\\[$t "([^"]*)"\\]').firstMatch(pgn)?.group(1) ?? '';
+
 class _GamesPageState extends State<GamesPage> {
   final ctl = TextEditingController();
   String site = 'chess.com';
+  List<Account> accounts = [];
+  Account? active;
   List<GameInfo> games = [];
   bool loading = false;
   String? error;
 
-  String _tag(String pgn, String t) => RegExp('\\[$t "([^"]*)"\\]').firstMatch(pgn)?.group(1) ?? '';
+  @override
+  void initState() {
+    super.initState();
+    _restore();
+  }
 
-  Future<void> load() async {
+  Future<void> _restore() async {
+    final p = await SharedPreferences.getInstance();
+    final saved = (p.getStringList('accounts') ?? []).map(Account.parse).whereType<Account>().toList();
+    final last = Account.parse(p.getString('active') ?? '');
+    setState(() => accounts = saved);
+    final start = saved.where((a) => a.key == last?.key).firstOrNull ?? saved.firstOrNull;
+    if (start != null) load(start);
+  }
+
+  Future<void> _persist() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('accounts', accounts.map((a) => a.key).toList());
+    if (active != null) await p.setString('active', active!.key);
+  }
+
+  Future<void> addAccount() async {
     final u = ctl.text.trim();
     if (u.isEmpty) return;
+    final acc = Account(site, u);
+    final ok = await load(acc);
+    if (!ok) return;
+    setState(() {
+      accounts.removeWhere((a) => a.key.toLowerCase() == acc.key.toLowerCase());
+      accounts.insert(0, acc);
+      ctl.clear();
+    });
+    _persist();
+  }
+
+  void removeAccount(Account a) {
+    setState(() {
+      accounts.remove(a);
+      if (active?.key == a.key) {
+        active = null;
+        games = [];
+      }
+    });
+    _persist();
+  }
+
+  Future<bool> load(Account acc) async {
     setState(() {
       loading = true;
       error = null;
-      games = [];
+      active = acc;
     });
     try {
       final list = <GameInfo>[];
-      if (site == 'chess.com') {
+      final u = acc.user;
+      if (acc.site == 'chess.com') {
         final a = await http.get(Uri.parse('https://api.chess.com/pub/player/${u.toLowerCase()}/games/archives'));
-        if (a.statusCode != 200) throw 'Player not found on chess.com';
+        if (a.statusCode != 200) throw 'Player not found on Chess.com';
         final archives = (jsonDecode(a.body)['archives'] as List).cast<String>();
         for (final url in archives.reversed.take(2)) {
           final r = await http.get(Uri.parse(url));
           for (final g in (jsonDecode(r.body)['games'] as List).reversed) {
             final pgn = g['pgn'] as String? ?? '';
             if (pgn.isEmpty || g['rules'] != 'chess') continue;
-            list.add(GameInfo(g['white']['username'], g['black']['username'], _tag(pgn, 'Result'), pgn, 'chess.com',
-                _tag(pgn, 'Date'),
-                whiteElo: '${g['white']['rating']}', blackElo: '${g['black']['rating']}', termination: _tag(pgn, 'Termination')));
+            list.add(GameInfo(g['white']['username'], g['black']['username'], pgnTag(pgn, 'Result'), pgn, 'chess.com',
+                pgnTag(pgn, 'Date'),
+                whiteElo: '${g['white']['rating']}', blackElo: '${g['black']['rating']}',
+                termination: pgnTag(pgn, 'Termination'), timeClass: g['time_class']?.toString()));
           }
           if (list.length >= 20) break;
         }
@@ -219,98 +279,275 @@ class _GamesPageState extends State<GamesPage> {
           final g = jsonDecode(line);
           if (g['variant'] != 'standard') continue;
           final pgn = g['pgn'] as String;
-          list.add(GameInfo(_tag(pgn, 'White'), _tag(pgn, 'Black'), _tag(pgn, 'Result'), pgn, 'lichess', _tag(pgn, 'Date'),
-              whiteElo: _tag(pgn, 'WhiteElo'), blackElo: _tag(pgn, 'BlackElo'), termination: g['status']?.toString()));
+          list.add(GameInfo(pgnTag(pgn, 'White'), pgnTag(pgn, 'Black'), pgnTag(pgn, 'Result'), pgn, 'lichess', pgnTag(pgn, 'Date'),
+              whiteElo: pgnTag(pgn, 'WhiteElo'), blackElo: pgnTag(pgn, 'BlackElo'),
+              termination: g['status']?.toString(), timeClass: g['speed']?.toString()));
         }
       }
-      setState(() => games = list.take(20).toList());
-      if (list.isEmpty) setState(() => error = 'No games found.');
+      if (!mounted || active?.key != acc.key) return false;
+      setState(() {
+        games = list.take(20).toList();
+        if (list.isEmpty) error = 'No games found for ${acc.user}.';
+      });
+      _persist();
+      return true;
     } catch (e) {
-      setState(() => error = e.toString());
+      if (mounted) setState(() => error = e.toString());
+      return false;
     } finally {
-      setState(() => loading = false);
+      if (mounted) setState(() => loading = false);
     }
+  }
+
+  Future<void> importPgn() async {
+    final pgnCtl = TextEditingController();
+    String? problem;
+    final game = await showDialog<GameInfo>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          backgroundColor: kPanel,
+          title: const Text('Import PGN'),
+          content: SizedBox(
+            width: 560,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(
+                controller: pgnCtl,
+                autofocus: true,
+                maxLines: 12,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: '[Event "..."]\n1. e4 e5 2. Nf3 Nc6 ...',
+                  filled: true,
+                  fillColor: kBg,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                ),
+              ),
+              if (problem != null)
+                Padding(padding: const EdgeInsets.only(top: 8), child: Text(problem!, style: const TextStyle(color: Colors.redAccent))),
+            ]),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final d = await Clipboard.getData('text/plain');
+                if (d?.text != null) pgnCtl.text = d!.text!;
+              },
+              child: const Text('Paste'),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final pgn = pgnCtl.text.trim();
+                if (parsePgn(pgn).isEmpty) {
+                  setD(() => problem = 'No legal moves found in that PGN.');
+                  return;
+                }
+                String tag(String t, String d) => pgnTag(pgn, t).isEmpty ? d : pgnTag(pgn, t);
+                Navigator.pop(ctx, GameInfo(tag('White', 'White'), tag('Black', 'Black'), tag('Result', '*'), pgn, 'PGN',
+                    tag('Date', ''), whiteElo: pgnTag(pgn, 'WhiteElo'), blackElo: pgnTag(pgn, 'BlackElo'),
+                    termination: pgnTag(pgn, 'Termination')));
+              },
+              child: const Text('Analyze'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (game != null && mounted) {
+      final me = active?.user.toLowerCase();
+      Navigator.push(context, MaterialPageRoute(builder: (_) => AnalysisPage(game: game, flipped: me != null && game.black.toLowerCase() == me)));
+    }
+  }
+
+  Widget _accountChip(Account a) {
+    final sel = active?.key == a.key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8, bottom: 8),
+      child: InputChip(
+        selected: sel,
+        showCheckmark: false,
+        selectedColor: kGreen.withValues(alpha: 0.25),
+        backgroundColor: kPanel2,
+        side: BorderSide(color: sel ? kGreen : Colors.white12),
+        avatar: Icon(a.site == 'chess.com' ? Icons.extension : Icons.bolt, size: 16, color: sel ? kGreen : Colors.white60),
+        label: Text(a.user, style: const TextStyle(fontWeight: FontWeight.w700)),
+        onPressed: () => load(a),
+        onDeleted: () => removeAccount(a),
+        deleteIconColor: Colors.white38,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Game Review', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 4),
-        const Text('Enter your username to load your newest games.', style: TextStyle(color: Colors.white60)),
-        const SizedBox(height: 16),
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'chess.com', label: Text('Chess.com')),
-            ButtonSegment(value: 'lichess', label: Text('Lichess')),
-          ],
-          selected: {site},
-          onSelectionChanged: (s) => setState(() => site = s.first),
-        ),
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: ctl,
-              onSubmitted: (_) => load(),
-              decoration: InputDecoration(
-                hintText: 'Username',
-                filled: true,
-                fillColor: kPanel,
-                prefixIcon: const Icon(Icons.person),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-              ),
-            ),
+    final wide = MediaQuery.of(context).size.width > 700;
+    final me = active?.user.toLowerCase() ?? '';
+    final addRow = [
+      SegmentedButton<String>(
+        style: SegmentedButton.styleFrom(backgroundColor: kPanel2, selectedBackgroundColor: kGreen.withValues(alpha: 0.3)),
+        segments: const [
+          ButtonSegment(value: 'chess.com', label: Text('Chess.com')),
+          ButtonSegment(value: 'lichess', label: Text('Lichess')),
+        ],
+        selected: {site},
+        onSelectionChanged: (s) => setState(() => site = s.first),
+      ),
+      const SizedBox(width: 10, height: 10),
+      Expanded(
+        flex: wide ? 1 : 0,
+        child: TextField(
+          controller: ctl,
+          onSubmitted: (_) => addAccount(),
+          decoration: InputDecoration(
+            hintText: 'Username',
+            isDense: true,
+            filled: true,
+            fillColor: kBg,
+            prefixIcon: const Icon(Icons.person_outline),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
           ),
-          const SizedBox(width: 10),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20)),
-            onPressed: loading ? null : load,
-            icon: loading
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.search),
-            label: const Text('Find games'),
+        ),
+      ),
+      const SizedBox(width: 10, height: 10),
+      FilledButton.icon(
+        onPressed: loading ? null : addAccount,
+        icon: const Icon(Icons.add),
+        label: const Text('Add account'),
+      ),
+    ];
+    return Padding(
+      padding: EdgeInsets.all(wide ? 24 : 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Game Review', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+              SizedBox(height: 2),
+              Text('Your newest games, graded move by move.', style: TextStyle(color: Colors.white60)),
+            ]),
+          ),
+          OutlinedButton.icon(
+            onPressed: importPgn,
+            icon: const Icon(Icons.content_paste),
+            label: const Text('Import PGN'),
           ),
         ]),
-        if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: kPanel, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (accounts.isNotEmpty) ...[
+              const Text('MY ACCOUNTS', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+              const SizedBox(height: 8),
+              Wrap(children: accounts.map(_accountChip).toList()),
+              const Divider(color: Colors.white10, height: 18),
+            ],
+            wide ? Row(children: addRow) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: addRow),
+          ]),
+        ),
+        const SizedBox(height: 18),
+        if (active != null)
+          Row(children: [
+            Expanded(
+              child: Text('Recent games · ${active!.user}',
+                  overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            ),
+            if (loading) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+            IconButton(
+              tooltip: 'Check for new games',
+              onPressed: loading ? null : () => load(active!),
+              icon: const Icon(Icons.refresh),
+            ),
+          ]),
+        if (error != null)
+          Padding(padding: const EdgeInsets.only(top: 6, bottom: 6), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
         Expanded(
-          child: ListView.builder(
-            itemCount: games.length,
-            itemBuilder: (context, i) {
-              final g = games[i];
-              final me = ctl.text.trim().toLowerCase();
-              final meWhite = g.white.toLowerCase() == me;
-              final won = (g.result == '1-0' && meWhite) || (g.result == '0-1' && !meWhite);
-              final draw = g.result == '1/2-1/2';
-              return TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: 1),
-                duration: Duration(milliseconds: 250 + i * 40),
-                builder: (context, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 20 * (1 - v)), child: child)),
-                child: Card(
-                  color: kPanel,
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: draw ? Colors.grey : (won ? kGreen : const Color(0xFFFA412D)),
-                      child: Text(draw ? '½' : (won ? 'W' : 'L'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-                    ),
-                    title: Text('${g.white} (${g.whiteElo})  vs  ${g.black} (${g.blackElo})', overflow: TextOverflow.ellipsis),
-                    subtitle: Text('${g.date}  ·  ${g.result}  ·  ${g.site}', style: const TextStyle(color: Colors.white54)),
-                    trailing: FilledButton(
-                      onPressed: () => Navigator.push(
-                          context, MaterialPageRoute(builder: (_) => AnalysisPage(game: g, flipped: !meWhite && me.isNotEmpty))),
-                      child: const Text('Analyze'),
-                    ),
-                  ),
+          child: active == null && accounts.isEmpty
+              ? const Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.person_add_alt_1, size: 54, color: Colors.white24),
+                    SizedBox(height: 10),
+                    Text('Add your Chess.com or Lichess account once —\nyour newest games load every time you open the app.',
+                        textAlign: TextAlign.center, style: TextStyle(color: Colors.white54)),
+                  ]),
+                )
+              : ListView.builder(
+                  itemCount: games.length,
+                  itemBuilder: (context, i) => _gameCard(games[i], me, i),
                 ),
-              );
-            },
-          ),
         ),
       ]),
+    );
+  }
+
+  Widget _gameCard(GameInfo g, String me, int i) {
+    final meWhite = g.white.toLowerCase() == me;
+    final meBlack = g.black.toLowerCase() == me;
+    final draw = g.result == '1/2-1/2';
+    final won = (g.result == '1-0' && meWhite) || (g.result == '0-1' && meBlack);
+    final col = draw ? const Color(0xFF8B8987) : (won ? kGreen : const Color(0xFFFA412D));
+    final opp = meWhite ? g.black : g.white;
+    final oppElo = meWhite ? g.blackElo : g.whiteElo;
+    void open() => Navigator.push(context, MaterialPageRoute(builder: (_) => AnalysisPage(game: g, flipped: meBlack)));
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 250 + i * 35),
+      builder: (context, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: child)),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: kPanel,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: open,
+            hoverColor: Colors.white.withValues(alpha: 0.04),
+            child: IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Container(width: 5, color: col),
+                const SizedBox(width: 14),
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(color: col.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(10)),
+                    alignment: Alignment.center,
+                    child: Text(draw ? '½' : (won ? 'W' : 'L'), style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 16)),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Row(children: [
+                        Container(
+                          width: 11, height: 11,
+                          decoration: BoxDecoration(color: meBlack ? Colors.black : Colors.white, border: Border.all(color: Colors.white38), borderRadius: BorderRadius.circular(3)),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text('vs $opp${oppElo == null || oppElo.isEmpty ? '' : ' ($oppElo)'}',
+                              overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                        ),
+                      ]),
+                      const SizedBox(height: 3),
+                      Text([g.timeClass, g.date, g.result, g.termination].where((x) => x != null && x.isNotEmpty).join('  ·  '),
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    ]),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Center(child: FilledButton(onPressed: open, child: const Text('Analyze'))),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -33,7 +33,7 @@ class _PuzzlePageState extends State<PuzzlePage> {
   String status = 'Loading puzzle…';
   Color statusColor = Colors.white70;
   bool loading = true, finished = false;
-  FlyBadge? fly;
+  List<FlyBadge>? fly;
   int flyId = 0;
   List<Arrow> hint = [];
 
@@ -116,7 +116,7 @@ class _PuzzlePageState extends State<PuzzlePage> {
         streak++;
         status = 'Solved! 🎉';
         statusColor = kGreen;
-        fly = FlyBadge('Solved!', 'Streak $streak', '★', m.to, kGreen, ++flyId);
+        fly = [FlyBadge('Solved!', 'Streak $streak', '★', m.to, kGreen, ++flyId)];
       });
       return;
     }

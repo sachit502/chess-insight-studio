@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:chess_lens/core.dart';
+import 'package:chess_lens/uci.dart';
 
 void main() {
   test('after e4 e5, back moves the black pawn e5 to e7', () {
@@ -107,5 +108,27 @@ void main() {
   test('a near-best move is excellent instead of good', () {
     final m = parsePgn('1. d4').single;
     expect(classify(m, EngineResult(0.4, null, 'e2e4', []), EngineResult(0.35, null, 'e7e5', []), 0), MoveClass.excellent);
+  });
+
+  test('on-device engine score with black to move is flipped to white view', () {
+    final p = UciParser(false);
+    expect(p.feed('info depth 14 seldepth 18 multipv 1 score cp 35 nodes 1 pv e7e5 g1f3'), isNull);
+    final r = engineFromUci(p.feed('bestmove e7e5 ponder g1f3')!);
+    expect(r.cp, -0.35);
+    expect(r.best, 'e7e5');
+    expect(r.line, ['e7e5', 'g1f3']);
+  });
+
+  test('on-device engine mate for white to move stays positive', () {
+    final p = UciParser(true);
+    p.feed('info depth 3 score mate 2 pv d1h5 g7g6 h5e5');
+    final r = engineFromUci(p.feed('bestmove d1h5')!);
+    expect(r.mate, 2);
+    expect(r.cp, 100.0);
+  });
+
+  test('on-device engine with no move is unavailable', () {
+    final p = UciParser(true);
+    expect(() => engineFromUci(p.feed('bestmove (none)')!), throwsA(isA<EngineUnavailable>()));
   });
 }

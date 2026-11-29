@@ -10,11 +10,17 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiPublicEngineRouteImport } from './routes/api/public/engine'
 import { Route as ApiPublicLichessGamesRouteImport } from './routes/api/public/lichess-games'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicEngineRoute = ApiPublicEngineRouteImport.update({
+  id: '/api/public/engine',
+  path: '/api/public/engine',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicLichessGamesRoute = ApiPublicLichessGamesRouteImport.update({
@@ -25,27 +31,31 @@ const ApiPublicLichessGamesRoute = ApiPublicLichessGamesRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/public/engine': typeof ApiPublicEngineRoute
   '/api/public/lichess-games': typeof ApiPublicLichessGamesRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/public/engine': typeof ApiPublicEngineRoute
   '/api/public/lichess-games': typeof ApiPublicLichessGamesRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/public/engine': typeof ApiPublicEngineRoute
   '/api/public/lichess-games': typeof ApiPublicLichessGamesRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/public/lichess-games'
+  fullPaths: '/' | '/api/public/engine' | '/api/public/lichess-games'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/public/lichess-games'
-  id: '__root__' | '/' | '/api/public/lichess-games'
+  to: '/' | '/api/public/engine' | '/api/public/lichess-games'
+  id: '__root__' | '/' | '/api/public/engine' | '/api/public/lichess-games'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiPublicEngineRoute: typeof ApiPublicEngineRoute
   ApiPublicLichessGamesRoute: typeof ApiPublicLichessGamesRoute
 }
 
@@ -56,6 +66,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/engine': {
+      id: '/api/public/engine'
+      path: '/api/public/engine'
+      fullPath: '/api/public/engine'
+      preLoaderRoute: typeof ApiPublicEngineRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/lichess-games': {
@@ -70,6 +87,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiPublicEngineRoute: ApiPublicEngineRoute,
   ApiPublicLichessGamesRoute: ApiPublicLichessGamesRoute,
 }
 export const routeTree = rootRouteImport

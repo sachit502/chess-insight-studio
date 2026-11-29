@@ -1,11 +1,6 @@
 # Roadmap
-- [x] Android .apk
-- [x] Windows .exe
-- [x] Zip with both files in Files
-- [x] Match reference board, signs and starting move-count summary
-- [x] Correct backward animation, dragging, cursor and piece layering
-- [x] Restrict arrows to forks and pins
-- [x] Handle analysis failures and improve grading
-- [x] Verify changes and refresh packaged apps
-- [ ] Run Flutter tests for the engine fallback and Lichess import fixes (chain running in background)
-- [ ] Rebuild web output into public/chess and refresh the apps zip
+- [x] Faster, auto-retrying full-game analysis (grades without clicking Explain)
+- [x] Saved accounts, refresh, PGN import, nicer games screen
+- [x] Celebration animation only for Great/Brilliant/game end (both kings)
+- [ ] Run tests, rebuild web + apk + exe zip
+- [ ] Swap in user's official chess.com icons + correct Great png (waiting on user's upload)

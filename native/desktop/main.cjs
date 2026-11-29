@@ -7,7 +7,12 @@ app.whenReady().then(() => {
   session.defaultSession.setUserAgent('ChessLens/1.0 (chess game review app; +https://id-preview--f027b269-9720-4a1e-b238-303d73961aff.lovable.app) Chrome/120.0.0.0 Safari/537.36');
   const root = path.join(__dirname, 'web');
   protocol.handle('app', (req) => {
-    let p = decodeURIComponent(new URL(req.url).pathname);
+    const u = new URL(req.url);
+    let p = decodeURIComponent(u.pathname);
+    // Same-origin engine proxy: stockfish.online sends no CORS headers.
+    if (p === '/api/public/engine') {
+      return net.fetch('https://stockfish.online/api/s/v2.php' + u.search);
+    }
     if (p.startsWith('/chess/')) p = p.slice(6);
     if (p === '/' || p === '') p = '/index.html';
     return net.fetch(pathToFileURL(path.join(root, p)).toString());

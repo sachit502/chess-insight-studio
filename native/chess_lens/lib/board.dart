@@ -35,7 +35,7 @@ class ChessBoard extends StatefulWidget {
   final int moveKey; // change it to replay the move animation
   final List<Arrow> arrows;
   final Map<String, BadgeInfo> badges;
-  final FlyBadge? fly;
+  final List<FlyBadge>? fly;
   final bool flipped;
   final Color? highlightColor;
   final void Function(String from, String to)? onMove;
@@ -99,8 +99,8 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
       }
       skipNextAnimation = false;
     }
-    if (widget.fly != null && widget.fly!.id != old.fly?.id)
-      fly.forward(from: 0);
+    final id = widget.fly?.firstOrNull?.id;
+    if (id != null && id != old.fly?.firstOrNull?.id) fly.forward(from: 0);
   }
 
   @override
@@ -371,8 +371,9 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                 ));
                 // badges
                 final flying = widget.fly != null && fly.isAnimating;
+                final flySquares = {for (final f in widget.fly ?? <FlyBadge>[]) f.square};
                 widget.badges.forEach((sq, b) {
-                  if (flying && sq == widget.fly!.square) return;
+                  if (flying && flySquares.contains(sq)) return;
                   if (lm != null && sq == lm.to && t < 0.5) return;
                   final o = sqOrigin(sq, s);
                   children.add(Positioned(
@@ -381,7 +382,7 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                     child: _Badge(b, s * 0.48),
                   ));
                 });
-                if (flying) children.add(_flyOverlay(size, s));
+                if (flying) for (final f in widget.fly!) children.add(_flyOverlay(f, s));
                 final dragged = board[dragFrom];
                 final pointer = dragPos;
                 if (dragged != null && pointer != null) {
@@ -416,47 +417,61 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
     return k != null && isAttackedBy(b, k, c == 'w' ? 'b' : 'w');
   }
 
-  Widget _flyOverlay(double size, double s) {
-    final f = widget.fly!;
+  /// Chess.com-style celebration: a white pill with the title sits above the
+  /// square while the big symbol sits in the middle of the square; the pill
+  /// then shrinks into the corner circle and the symbol slides into it.
+  Widget _flyOverlay(FlyBadge f, double s) {
     final t = fly.value;
-    final k =
-        Curves.easeInOutCubic.transform(((t - 0.4) / 0.6).clamp(0.0, 1.0));
+    final k = Curves.easeInOutCubic.transform(((t - 0.45) / 0.55).clamp(0.0, 1.0));
     final o = sqOrigin(f.square, s);
-    final target = o + Offset(s * 0.86, s * 0.10);
-    final d = s * (0.9 - 0.42 * k);
-    final grade =
-        MoveClass.values.where((c) => c.symbol == f.symbol).firstOrNull;
-    final pillWidth = min(180.0, max(d, s * 1.6));
-    final width = pillWidth + (d - pillWidth) * k;
-    final height = s * 0.48 + (d - s * 0.48) * k;
-    final pillStart = o + Offset(s * 0.62, -s * 0.08);
-    final pillCenter = Offset.lerp(pillStart, target, k)!;
-    return Positioned(
-      left: pillCenter.dx - width / 2,
-      top: pillCenter.dy - height / 2,
-      width: width, height: height,
-      child: IgnorePointer(child: Stack(clipBehavior: Clip.none, children: [
-        Container(
-          decoration: BoxDecoration(
-            color: Color.lerp(Colors.white, f.color, k),
-            borderRadius: BorderRadius.circular(height / 2),
+    final target = o + Offset(s * 0.86, s * 0.10); // corner badge centre
+    final d = s * 0.48; // final circle diameter
+    final grade = MoveClass.values.where((c) => c.symbol == f.symbol).firstOrNull;
+    final pillW = max(s * 1.5, 22.0 + f.title.length * 10.5);
+    final pillH = s * 0.42;
+    final width = pillW + (d - pillW) * k;
+    final height = pillH + (d - pillH) * k;
+    final pillCenter = Offset.lerp(o + Offset(s * 0.5, -s * 0.30), target, k)!;
+    final pop = Curves.elasticOut.transform((t / 0.35).clamp(0.0, 1.0));
+    final symSize = s * (0.62 - 0.34 * k);
+    final symCenter = Offset.lerp(o + Offset(s / 2, s / 2), target, k)!;
+    Widget symbol() => grade != null
+        ? Image.asset('assets/badges/${grade.name}_symbol.png', width: symSize, height: symSize)
+        : FittedBox(child: Text(f.symbol, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)));
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Stack(clipBehavior: Clip.none, children: [
+          Positioned(
+            left: pillCenter.dx - width / 2,
+            top: pillCenter.dy - height / 2,
+            width: width,
+            height: height,
+            child: Transform.scale(
+              scale: 0.6 + 0.4 * pop,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Color.lerp(Colors.white, f.color, k),
+                  borderRadius: BorderRadius.circular(height / 2),
+                  boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6, offset: Offset(0, 2))],
+                ),
+                alignment: Alignment.center,
+                child: Opacity(
+                  opacity: (1 - k / 0.5).clamp(0.0, 1.0),
+                  child: Text(f.title, maxLines: 1, overflow: TextOverflow.clip,
+                      style: TextStyle(color: f.color, fontSize: 15, fontWeight: FontWeight.w800)),
+                ),
+              ),
+            ),
           ),
-          child: Center(child: k < 0.65
-            ? Opacity(opacity: 1 - k / 0.65,
-                child: Text(f.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: f.color, fontSize: 17, fontWeight: FontWeight.w800)))
-            : Opacity(opacity: ((k - 0.65) / 0.35).clamp(0.0, 1.0),
-                child: grade != null ? MoveBadge(grade, size: d)
-                    : _Badge(BadgeInfo(f.symbol, f.color), d))),
-        ),
-        if (k < 0.8) Positioned(
-          left: (width - s * 0.8) / 2, top: height + s * 0.05,
-          width: s * 0.8, height: s * 0.8,
-          child: Opacity(opacity: (1 - k / 0.8).clamp(0.0, 1.0),
-            child: grade != null ? Image.asset('assets/badges/${grade.name}_symbol.png', width: s * 0.8, height: s * 0.8)
-                : Center(child: Text(f.symbol, style: TextStyle(fontSize: s * 0.7, color: Colors.white, fontWeight: FontWeight.w900)))),
-        ),
-      ])),
+          Positioned(
+            left: symCenter.dx - symSize / 2,
+            top: symCenter.dy - symSize / 2,
+            width: symSize,
+            height: symSize,
+            child: Opacity(opacity: (0.25 + 0.75 * pop).clamp(0.0, 1.0), child: Center(child: symbol())),
+          ),
+        ]),
+      ),
     );
   }
 

@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:chess/chess.dart' as ch;
 import 'package:audioplayers/audioplayers.dart';
+import 'local_engine.dart';
+import 'uci.dart';
 
 // ---------- Reference board palette ----------
 const kLight = Color(0xFFE5D8B3);
@@ -243,10 +246,12 @@ EngineResult parseEngineResponse(Map<String, dynamic> j) {
 
 /// Stockfish Online: the primary analysis source.
 Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
+  // Browsers block stockfish.online (no CORS headers): web and desktop builds
+  // use the same-origin proxy, Android asks the engine directly.
+  final base = kIsWeb ? '/api/public/engine' : 'https://stockfish.online/api/s/v2.php';
   final r = await http
-      .get(Uri.parse(
-          'https://stockfish.online/api/s/v2.php?fen=${Uri.encodeComponent(fen)}&depth=$depth'))
-      .timeout(const Duration(seconds: 20));
+      .get(Uri.parse('$base?fen=${Uri.encodeComponent(fen)}&depth=$depth'))
+      .timeout(const Duration(seconds: 15));
   if (r.statusCode != 200) throw const EngineUnavailable();
   return parseEngineResponse(jsonDecode(r.body) as Map<String, dynamic>);
 }
@@ -259,7 +264,7 @@ Future<EngineResult> _evaluateCloud(String fen) async {
       .get(
           Uri.parse('https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3'),
           headers: const {'Accept': 'application/json'})
-      .timeout(const Duration(seconds: 20));
+      .timeout(const Duration(seconds: 8));
   if (r.statusCode != 200) throw const EngineUnavailable();
   return parseCloudEval(jsonDecode(r.body) as Map<String, dynamic>);
 }
@@ -285,26 +290,46 @@ EngineResult parseCloudEval(Map<String, dynamic> j) {
       line);
 }
 
-Future<EngineResult> evaluate(String fen, {int depth = 15}) async {
+EngineResult engineFromUci(UciResult r) {
+  if (r.best.isEmpty || (r.cp == null && r.mate == null)) throw const EngineUnavailable();
+  final mate = r.mate;
+  return EngineResult(mate != null ? (mate > 0 ? 100.0 : -100.0) : r.cp!, mate, r.best, r.line);
+}
+
+Future<EngineResult> evaluate(String fen, {int depth = 12}) async {
   final cached = _cache[fen];
   if (cached != null) return cached;
   final g = ch.Chess.fromFEN(fen);
   if (g.in_checkmate)
     return EngineResult(whiteToMove(fen) ? -100 : 100, 0, '', []);
   if (g.in_draw || g.in_stalemate) return EngineResult(0, null, '', []);
+  // On-device Stockfish first: fast and needs no network.
+  try {
+    final pool = await localEngineReady();
+    if (pool != null) {
+      final res = engineFromUci(await pool.search(fen, 14));
+      _cache[fen] = res;
+      return res;
+    }
+  } catch (e) {
+    debugPrint('local engine failed: $e');
+  }
   // Two sources, two tries each: one blocked request must not leave a review
   // without an evaluation.
   for (var attempt = 0; attempt < 2; attempt++) {
-    for (final source in <Future<EngineResult> Function()>{
+    // The lichess cloud answers known positions instantly; anything it lacks
+    // goes to Stockfish.
+    for (final source in <Future<EngineResult> Function()>[
+      if (attempt == 0) () => _evaluateCloud(fen),
       () => _evaluateStockfish(fen, depth),
-      () => _evaluateCloud(fen),
-    }) {
+    ]) {
       try {
         final res = await source();
         _cache[fen] = res;
         return res;
-      } catch (_) {
-        await Future.delayed(Duration(milliseconds: 600 * (attempt + 1)));
+      } catch (e) {
+        debugPrint('remote engine failed: $e');
+        if (attempt > 0) await Future.delayed(const Duration(milliseconds: 700));
       }
     }
   }

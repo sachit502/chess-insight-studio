@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:chess/chess.dart' as ch;
 import 'board.dart';
 import 'core.dart';
 
@@ -17,9 +18,9 @@ class Node {
 class GameInfo {
   final String white, black, result, pgn, site, date;
   final String? whiteElo, blackElo;
-  final String? termination;
+  final String? termination, timeClass;
   GameInfo(this.white, this.black, this.result, this.pgn, this.site, this.date,
-      {this.whiteElo, this.blackElo, this.termination});
+      {this.whiteElo, this.blackElo, this.termination, this.timeClass});
 }
 
 class AnalysisPage extends StatefulWidget {
@@ -43,7 +44,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
 
   late bool flipped = widget.flipped;
   int moveKey = 0;
-  FlyBadge? fly;
+  List<FlyBadge>? fly;
   int flyId = 0;
   // preview of best move / explanation line
   List<PlayedMove>? preview;
@@ -122,8 +123,14 @@ class _AnalysisPageState extends State<AnalysisPage> {
       }
     }
 
-    // Avoid overwhelming the remote engine, and keep successful positions on retry.
-    await Future.wait(List.generate(2, (_) => worker()));
+    // Four parallel requests keep a 40-move game well under a minute; positions
+    // that failed get one more automatic pass so grades fill in without clicks.
+    await Future.wait(List.generate(4, (_) => worker()));
+    final failed = main.where((n) => n.eval == null).toList();
+    if (failed.isNotEmpty && mounted) {
+      queue.addAll(failed);
+      await Future.wait(List.generate(2, (_) => worker()));
+    }
     if (mounted) setState(() => reviewing = false);
   }
 
@@ -174,42 +181,52 @@ class _AnalysisPageState extends State<AnalysisPage> {
   void _maybeFly() {
     final c = cur.cls;
     final m = cur.move;
-    if (m == null || c == null) return;
-    setState(() => fly = FlyBadge(c.label, m.san, c.symbol, m.to, c.color, ++flyId));
+    // Only Great and Brilliant get the pill-to-circle celebration.
+    if (m == null || (c != MoveClass.great && c != MoveClass.brilliant)) return;
+    setState(() => fly = [FlyBadge(c!.label, m.san, c.symbol, m.to, c.color, ++flyId)]);
   }
 
   void _endFly() {
-    final info = _endInfo();
-    if (info == null) return;
-    setState(() =>
-        fly = FlyBadge(info.$1, info.$2, info.$3, info.$4, info.$5, ++flyId));
+    final marks = _endMarks();
+    if (marks.isEmpty) return;
+    setState(() => fly = [
+          for (final k in marks)
+            FlyBadge(k.$1, '', k.$2, k.$3, k.$4, ++flyId)
+        ]);
   }
 
-  /// (title, subtitle, symbol, square, colour) for the game result.
-  (String, String, String, String, Color)? _endInfo() {
+  static const _win = Color(0xFF81B64C), _lose = Color(0xFFFA412D), _draw = Color(0xFF8B8987);
+
+  /// (title, symbol, king square, colour) for each king at the end of the game:
+  /// draws mark both kings grey, decisive games mark the winner green and the
+  /// loser red with how the game ended.
+  List<(String, String, String, Color)> _endMarks() {
     final r = widget.game.result;
-    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') return null;
+    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') return [];
     final fen = main.last.fen;
-    if (r == '1/2-1/2')
-      return ('Draw', '½-½', '½', kingSquare(fen, 'w') ?? 'e1', Colors.grey);
-    final winner = r == '1-0' ? 'w' : 'b';
-    final mated = main.last.move?.mate == true;
+    final wk = kingSquare(fen, 'w'), bk = kingSquare(fen, 'b');
+    if (wk == null || bk == null) return [];
     final term = (widget.game.termination ?? '').toLowerCase();
-    final how = mated
-        ? 'by checkmate'
+    if (r == '1/2-1/2') {
+      final title = term.contains('stalemate') ||
+              ch.Chess.fromFEN(fen).in_stalemate
+          ? 'Stalemate'
+          : 'Draw';
+      return [(title, '½', wk, _draw), (title, '½', bk, _draw)];
+    }
+    final whiteWon = r == '1-0';
+    final mated = main.last.move?.mate == true;
+    final (loseTitle, loseSym) = mated
+        ? ('Checkmate', '#')
         : term.contains('time')
-            ? 'on time'
-            : term.contains('resign')
-                ? 'by resignation'
-                : '';
-    final name = winner == 'w' ? widget.game.white : widget.game.black;
-    return (
-      '$name wins',
-      how,
-      '♚',
-      kingSquare(fen, winner) ?? 'e1',
-      const Color(0xFF81B64C)
-    );
+            ? ('Timeout', '⏱')
+            : term.contains('abandon')
+                ? ('Abandoned', '⚑')
+                : ('Resigned', '⚑');
+    return [
+      ('Winner', '♚', whiteWon ? wk : bk, _win),
+      (loseTitle, loseSym, whiteWon ? bk : wk, _lose),
+    ];
   }
 
   Map<String, BadgeInfo> _badges() {
@@ -218,20 +235,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final c = cur.cls, m = cur.move;
     if (c != null && m != null) out[m.to] = BadgeInfo(c.symbol, c.color, c);
     if (varBase == null && pos == main.length - 1) {
-      final info = _endInfo();
-      if (info != null) {
-        out[info.$4] = BadgeInfo(info.$3, info.$5);
-        final r = widget.game.result;
-        if (r != '1/2-1/2') {
-          final loser = r == '1-0' ? 'b' : 'w';
-          final k = kingSquare(main.last.fen, loser);
-          if (k != null)
-            out[k] = BadgeInfo(main.last.move?.mate == true ? '#' : '⚑',
-                const Color(0xFFFA412D));
-        } else {
-          final k = kingSquare(main.last.fen, 'b');
-          if (k != null) out[k] = const BadgeInfo('½', Colors.grey);
-        }
+      for (final k in _endMarks()) {
+        out[k.$3] = BadgeInfo(k.$2, k.$4);
       }
     }
     return out;
