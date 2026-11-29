@@ -122,7 +122,7 @@ void main() {
                 height: 400,
                 child: ChessBoard(
                     fen: '7k/P7/8/8/8/8/8/4K3 w - - 0 1',
-                    onMove: (from, to, choice) => promotion = choice))))));
+                    onMove: (from, to, choice) => promotion = choice)))));
     final origin = tester.getTopLeft(find.byType(ChessBoard));
     await tester.tapAt(origin + const Offset(25, 75));
     await tester.pump();

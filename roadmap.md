@@ -8,5 +8,5 @@
 - [x] Fix Best preview flow, selection toggle, illegal feedback, promotion choices
 - [x] Maximize Android review board, bottom training actions, two-stage hints
 - [x] Polish UI with Chess.com/Lichess logos and darker dark squares
-- [ ] Add regression tests, browser-check desktop/mobile flows, rebuild APK + Windows zip
-- [ ] Confirm remix next step after rebuild: install and test the updated apps
+- [x] Add regression tests, browser-check desktop/mobile flows, rebuild APK + Windows zip
+- [x] Deliver ChessLens-apps-v4.zip for Windows and Android installation
