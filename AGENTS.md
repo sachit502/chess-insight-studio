@@ -43,3 +43,5 @@ use the editor.
 - Electron serves packaged Flutter files on a loopback HTTP origin with explicit WASM MIME types; why: CanvasKit and Stockfish workers must not depend on custom-protocol support.
 - Celebration glyphs are extracted from the official supplied artwork and reused in both flying and resting badges; why: animation must never swap graphics at completion.
 - Explanations replay the post-move opponent line and track net material from the mover's perspective; why: bad moves must explain the refutation, not praise the mover's idea.
+- Review accepts an optional evaluator in tests; why: Best sequencing, variations and phone scrolling need deterministic integration checks without external engine delays.
+- Package the Windows entrypoint and web directory together using `native/desktop/package-windows.sh`; why: an entrypoint in app.asar cannot read a sibling resources/app/web directory through __dirname.

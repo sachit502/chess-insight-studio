@@ -276,9 +276,8 @@ EngineResult parseEngineResponse(Map<String, dynamic> j) {
 Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
   // Browsers block stockfish.online (no CORS headers): web and desktop builds
   // use the same-origin proxy, Android asks the engine directly.
-  final base = kIsWeb
-      ? '/api/public/engine'
-      : 'https://stockfish.online/api/s/v2.php';
+  final base =
+      kIsWeb ? '/api/public/engine' : 'https://stockfish.online/api/s/v2.php';
   final r = await http
       .get(Uri.parse('$base?fen=${Uri.encodeComponent(fen)}&depth=$depth'))
       .timeout(const Duration(seconds: 15));
@@ -290,14 +289,12 @@ Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
 /// unreachable or blocks the request. Its scores are already centipawns from
 /// white's point of view.
 Future<EngineResult> _evaluateCloud(String fen) async {
-  final r = await http
-      .get(
-        Uri.parse(
-          'https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3',
-        ),
-        headers: const {'Accept': 'application/json'},
-      )
-      .timeout(const Duration(seconds: 8));
+  final r = await http.get(
+    Uri.parse(
+      'https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3',
+    ),
+    headers: const {'Accept': 'application/json'},
+  ).timeout(const Duration(seconds: 8));
   if (r.statusCode != 200) throw const EngineUnavailable();
   return parseCloudEval(jsonDecode(r.body) as Map<String, dynamic>);
 }
@@ -409,14 +406,12 @@ Future<String> lichessGamesNdjson(String user) async {
   final req = lichessGamesRequest(user);
   if (kIsWeb) {
     try {
-      final r = await http
-          .get(
-            Uri.parse(
-              '/api/public/lichess-games?user=${Uri.encodeComponent(user.trim())}',
-            ),
-            headers: const {'Accept': 'application/x-ndjson'},
-          )
-          .timeout(const Duration(seconds: 25));
+      final r = await http.get(
+        Uri.parse(
+          '/api/public/lichess-games?user=${Uri.encodeComponent(user.trim())}',
+        ),
+        headers: const {'Accept': 'application/x-ndjson'},
+      ).timeout(const Duration(seconds: 25));
       if (r.statusCode == 200 && r.body.trim().isNotEmpty) return r.body;
     } catch (_) {
       // fall through to the direct request below
@@ -454,11 +449,11 @@ enum MoveClass {
   final Color color;
   const MoveClass(this.label, this.symbol, this.color);
   bool get isBad => const [
-    MoveClass.inaccuracy,
-    MoveClass.mistake,
-    MoveClass.miss,
-    MoveClass.blunder,
-  ].contains(this);
+        MoveClass.inaccuracy,
+        MoveClass.mistake,
+        MoveClass.miss,
+        MoveClass.blunder,
+      ].contains(this);
 }
 
 /// Only Great and Brilliant trigger the pill-to-circle move animation.
@@ -499,8 +494,7 @@ MoveClass classify(
     final b = parseBoard(m.fenAfter);
     final moved = pieceValue[m.piece] ?? 0;
     final took = pieceValue[m.captured ?? ''] ?? 0;
-    final sacrifice =
-        moved >= 3 &&
+    final sacrifice = moved >= 3 &&
         moved > took + 1 &&
         isAttackedBy(b, m.to, w ? 'b' : 'w') &&
         !isAttackedBy(b, m.to, w ? 'w' : 'b');
@@ -555,17 +549,17 @@ class MoveBadge extends StatelessWidget {
 }
 
 PlayedMove reverseMove(PlayedMove m) => PlayedMove(
-  m.fenAfter,
-  m.fenBefore,
-  m.to,
-  m.from,
-  m.san,
-  m.piece,
-  null,
-  null,
-  false,
-  false,
-);
+      m.fenAfter,
+      m.fenBefore,
+      m.to,
+      m.from,
+      m.san,
+      m.piece,
+      null,
+      null,
+      false,
+      false,
+    );
 
 PlayedMove? boardTransition(
   String beforeFen,
@@ -723,31 +717,35 @@ String describeIdea(PlayedMove m) {
 }
 
 String coachLine(MoveClass c, String san) => switch (c) {
-  MoveClass.brilliant => '$san is brilliant! A real sacrifice that works.',
-  MoveClass.great => '$san is a great move — the only way to punish that.',
-  MoveClass.best => '$san is the best move.',
-  MoveClass.excellent => '$san is excellent.',
-  MoveClass.good => '$san is a good move.',
-  MoveClass.book => '$san is a book move.',
-  MoveClass.inaccuracy => '$san is an inaccuracy.',
-  MoveClass.mistake => '$san is a mistake.',
-  MoveClass.miss => '$san misses a chance to punish your opponent.',
-  MoveClass.blunder => '$san is a blunder.',
-  MoveClass.forced => '$san is the only legal move.',
-};
+      MoveClass.brilliant => '$san is brilliant! A real sacrifice that works.',
+      MoveClass.great => '$san is a great move — the only way to punish that.',
+      MoveClass.best => '$san is the best move.',
+      MoveClass.excellent => '$san is excellent.',
+      MoveClass.good => '$san is a good move.',
+      MoveClass.book => '$san is a book move.',
+      MoveClass.inaccuracy => '$san is an inaccuracy.',
+      MoveClass.mistake => '$san is a mistake.',
+      MoveClass.miss => '$san misses a chance to punish your opponent.',
+      MoveClass.blunder => '$san is a blunder.',
+      MoveClass.forced => '$san is the only legal move.',
+    };
 
 /// Replay the actual best response to the played position. For a bad move,
 /// never describe the mover's routine attacking idea as a justification.
-String explainConsequence(
-  PlayedMove played,
-  MoveClass grade,
-  EngineResult after,
-) {
+class ContinuationEvidence {
+  final List<PlayedMove> moves;
+  final int materialLost;
+  final bool opponentMates;
+  const ContinuationEvidence(this.moves, this.materialLost, this.opponentMates);
+}
+
+ContinuationEvidence continuationEvidence(
+    PlayedMove played, List<String> line) {
   final mover = whiteToMove(played.fenBefore) ? 'w' : 'b';
   var fen = played.fenAfter;
   final moves = <PlayedMove>[];
   var materialLoss = 0;
-  for (final uci in after.line.take(8)) {
+  for (final uci in line.take(8)) {
     final move = applyUci(fen, uci);
     if (move == null) break;
     moves.add(move);
@@ -759,6 +757,21 @@ String explainConsequence(
     }
     fen = move.fenAfter;
   }
+  return ContinuationEvidence(
+      moves,
+      materialLoss,
+      moves.any(
+          (m) => m.mate && (whiteToMove(m.fenBefore) ? 'w' : 'b') != mover));
+}
+
+String explainConsequence(
+  PlayedMove played,
+  MoveClass grade,
+  EngineResult after,
+) {
+  final evidence = continuationEvidence(played, after.line);
+  final moves = evidence.moves;
+  final materialLoss = evidence.materialLost;
   final sans = moves.map((m) => m.san).toList();
   final sequence = numberedLine(played.fenAfter, sans);
   if (!grade.isBad) {
@@ -768,9 +781,7 @@ String explainConsequence(
     return 'The refutation is unavailable; retry analysis to see the moves.';
   final reply = moves.first;
   String reason;
-  if (moves.any(
-    (m) => m.mate && (whiteToMove(m.fenBefore) ? 'w' : 'b') != mover,
-  )) {
+  if (evidence.opponentMates) {
     reason = 'It allows your opponent to force checkmate.';
   } else if (materialLoss > 0) {
     reason =

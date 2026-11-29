@@ -12,10 +12,12 @@
 - [x] Deliver ChessLens-apps-v4.zip for Windows and Android installation
 
 ## Requested Windows and review fixes
-- [ ] Correct Windows blank startup and verify packaged asset serving
-- [ ] Install matching normal icons and Only move; fly bare exclamation into smaller circle
-- [ ] Increase drag tilt and fix Android summary scrolling
-- [ ] Best available for Excellent, rewind before Best, allow continuation from Best
-- [ ] Explain concrete consequences from the correct player's perspective
-- [ ] Calibrate blunders and extend verified opening recognition
-- [ ] Run regressions, verify review flows, rebuild packages
+- [x] Correct Windows blank startup and verify packaged asset serving
+- [x] Install matching normal icons and Only move; fly bare exclamation into smaller circle
+- [x] Increase drag tilt and fix Android summary scrolling
+- [x] Best available for Excellent, rewind before Best, allow continuation from Best
+- [x] Explain concrete consequences from the correct player's perspective
+- [x] Calibrate blunders and extend verified opening recognition
+- [x] Run 42 regressions, verify packaged review flows, rebuild web/APK and Windows ZIP
+
+- [x] Recommend installing v5 on Windows and Android; physical-device launch remains unverified

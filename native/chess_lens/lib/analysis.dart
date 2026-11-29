@@ -36,7 +36,9 @@ class GameInfo {
 class AnalysisPage extends StatefulWidget {
   final GameInfo game;
   final bool flipped;
-  const AnalysisPage({super.key, required this.game, this.flipped = false});
+  final Future<EngineResult> Function(String fen)? evaluator;
+  const AnalysisPage(
+      {super.key, required this.game, this.flipped = false, this.evaluator});
   @override
   State<AnalysisPage> createState() => _AnalysisPageState();
 }
@@ -91,13 +93,13 @@ class _AnalysisPageState extends State<AnalysisPage> {
         // Block body: returning the removed future would make whenComplete
         // wait on itself and stall the analysis forever.
         _loadNode(node).whenComplete(() {
-          requests.remove(node);
-        });
+      requests.remove(node);
+    });
   }
 
   Future<bool> _loadNode(Node node) async {
     try {
-      final result = await evaluate(node.fen);
+      final result = await (widget.evaluator ?? evaluate)(node.fen);
       if (!mounted) return false;
       setState(() {
         node.eval = result;
@@ -123,8 +125,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
           : 0.0;
       main[i].cls =
           isBookSequence(main.skip(1).take(i).map((n) => n.move!).toList())
-          ? MoveClass.book
-          : classify(m, before, after, i - 1, prevOpponentLoss: prevLoss);
+              ? MoveClass.book
+              : classify(m, before, after, i - 1, prevOpponentLoss: prevLoss);
     }
     done = analysed == main.length;
   }
@@ -153,7 +155,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final fen = boardFen;
     setState(() => previewEval = null);
     try {
-      final result = await evaluate(fen);
+      final result = await (widget.evaluator ?? evaluate)(fen);
       if (mounted && preview != null && boardFen == fen)
         setState(() => previewEval = result);
     } catch (_) {}
@@ -237,9 +239,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
     if (r == null) return [];
     final wk = kingSquare(fen, 'w'), bk = kingSquare(fen, 'b');
     if (wk == null || bk == null) return [];
-    final term = atOriginalEnd
-        ? (widget.game.termination ?? '').toLowerCase()
-        : '';
+    final term =
+        atOriginalEnd ? (widget.game.termination ?? '').toLowerCase() : '';
     if (r == '1/2-1/2') {
       final title = term.contains('stalemate') || position.in_stalemate
           ? 'Stalemate'
@@ -254,15 +255,15 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final kind = mated
         ? 'checkmate'
         : term.contains('time')
-        ? 'timeout'
-        : 'resign';
+            ? 'timeout'
+            : 'resign';
     final loseTitle = mated
         ? 'Checkmate'
         : term.contains('time')
-        ? 'Timeout'
-        : term.contains('abandon')
-        ? 'Abandoned'
-        : 'Resigned';
+            ? 'Timeout'
+            : term.contains('abandon')
+                ? 'Abandoned'
+                : 'Resigned';
     return [
       ('Winner', 'assets/badges/winner.png', whiteWon ? wk : bk, _win),
       (loseTitle, _endAsset(kind, loserColor), whiteWon ? bk : wk, _lose),
@@ -476,8 +477,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
 
   String get boardFen => preview != null
       ? (previewIdx == 0
-            ? preview!.first.fenBefore
-            : preview![previewIdx - 1].fenAfter)
+          ? preview!.first.fenBefore
+          : preview![previewIdx - 1].fenAfter)
       : cur.fen;
   PlayedMove? get boardMove => preview != null
       ? (previewIdx == 0 ? null : preview![previewIdx - 1])
@@ -552,24 +553,24 @@ class _AnalysisPageState extends State<AnalysisPage> {
       ],
     );
     final players = (String name, String? elo, bool white) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Container(
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: white ? Colors.white : Colors.black,
-              borderRadius: BorderRadius.circular(4),
-            ),
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: white ? Colors.white : Colors.black,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (elo != null)
+                Text('  ($elo)', style: const TextStyle(color: Colors.white54)),
+            ],
           ),
-          const SizedBox(width: 8),
-          Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-          if (elo != null)
-            Text('  ($elo)', style: const TextStyle(color: Colors.white54)),
-        ],
-      ),
-    );
+        );
     final top = flipped
         ? players(widget.game.white, widget.game.whiteElo, true)
         : players(widget.game.black, widget.game.blackElo, false);
@@ -877,39 +878,40 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   Widget _accCard(String name, double acc, bool white) => Expanded(
-    child: Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: kPanel,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          Text(
-            name,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white60, fontSize: 12),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: kPanel,
+            borderRadius: BorderRadius.circular(10),
           ),
-          const SizedBox(height: 4),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: white ? Colors.white : Colors.black,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              acc.toStringAsFixed(1),
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: white ? Colors.black : Colors.white,
+          child: Column(
+            children: [
+              Text(
+                name,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white60, fontSize: 12),
               ),
-            ),
+              const SizedBox(height: 4),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: white ? Colors.white : Colors.black,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  acc.toStringAsFixed(1),
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: white ? Colors.black : Colors.white,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 
   Widget _coach() {
     String text;
@@ -921,8 +923,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
         e = previewEval;
       }
       final sans = preview!.map((m) => m.san).toList();
-      text =
-          explainText ??
+      text = explainText ??
           '$previewTitle ${numberedLine(preview!.first.fenBefore, sans)}';
       if (explainText == null)
         text = '$previewTitle ${sans.first}. ${describeIdea(preview!.first)}';
@@ -931,13 +932,12 @@ class _AnalysisPageState extends State<AnalysisPage> {
     } else {
       c = cur.cls;
       e = cur.eval;
-      text =
-          explainText ??
+      text = explainText ??
           (cur.failed || (pos > 0 && line[pos - 1].failed)
               ? 'Analysis unavailable for this position. Retry to see its evaluation.'
               : c == null
-              ? '${cur.move!.san} — analysing…'
-              : coachLine(c, cur.move!.san));
+                  ? '${cur.move!.san} — analysing…'
+                  : coachLine(c, cur.move!.san));
       if (cur.variation) text += ' (your variation)';
     }
     return TweenAnimationBuilder<double>(
@@ -1093,9 +1093,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
               ),
               Expanded(child: _moveCell(i)),
               Expanded(
-                child: i + 1 < main.length
-                    ? _moveCell(i + 1)
-                    : const SizedBox(),
+                child:
+                    i + 1 < main.length ? _moveCell(i + 1) : const SizedBox(),
               ),
             ],
           ),
@@ -1172,34 +1171,34 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   Widget _controls() => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Row(
-      children: [
-        for (final b in [
-          (Icons.first_page, () => go(0)),
-          (Icons.chevron_left, back),
-          (Icons.chevron_right, fwd),
-          (Icons.last_page, () => go(line.length - 1)),
-        ])
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: kPanel2,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          children: [
+            for (final b in [
+              (Icons.first_page, () => go(0)),
+              (Icons.chevron_left, back),
+              (Icons.chevron_right, fwd),
+              (Icons.last_page, () => go(line.length - 1)),
+            ])
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: kPanel2,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    onPressed: b.$2,
+                    child: Icon(b.$1, size: 28, color: Colors.white),
                   ),
                 ),
-                onPressed: b.$2,
-                child: Icon(b.$1, size: 28, color: Colors.white),
               ),
-            ),
-          ),
-      ],
-    ),
-  );
+          ],
+        ),
+      );
 }
 
 class EvalBar extends StatelessWidget {
@@ -1269,22 +1268,24 @@ class EvalGraph extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, c) => GestureDetector(
-      onTapDown: (d) => onTap(
-        ((d.localPosition.dx / c.maxWidth) * (nodes.length - 1)).round().clamp(
-          0,
-          nodes.length - 1,
+        builder: (context, c) => GestureDetector(
+          onTapDown: (d) => onTap(
+            ((d.localPosition.dx / c.maxWidth) * (nodes.length - 1))
+                .round()
+                .clamp(
+                  0,
+                  nodes.length - 1,
+                ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: CustomPaint(
+              size: Size(c.maxWidth, c.maxHeight),
+              painter: _GraphPainter(nodes, pos),
+            ),
+          ),
         ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: CustomPaint(
-          size: Size(c.maxWidth, c.maxHeight),
-          painter: _GraphPainter(nodes, pos),
-        ),
-      ),
-    ),
-  );
+      );
 }
 
 class _GraphPainter extends CustomPainter {
