@@ -1,0 +1,15 @@
+name: chess_lens
+description: Native chess game review and training app (Windows + Android).
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  chess: ^0.8.1
+  http: ^1.2.0
+  audioplayers: ^6.0.0
+  window_manager: ^0.4.2
+flutter:
+  uses-material-design: true

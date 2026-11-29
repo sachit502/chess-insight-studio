@@ -1,0 +1,725 @@
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'board.dart';
+import 'core.dart';
+
+class Node {
+  final PlayedMove? move; // null for start position
+  final String fen;
+  EngineResult? eval;
+  MoveClass? cls;
+  final bool variation;
+  Node(this.fen, this.move, {this.variation = false});
+}
+
+class GameInfo {
+  final String white, black, result, pgn, site, date;
+  final String? whiteElo, blackElo;
+  final String? termination;
+  GameInfo(this.white, this.black, this.result, this.pgn, this.site, this.date,
+      {this.whiteElo, this.blackElo, this.termination});
+}
+
+class AnalysisPage extends StatefulWidget {
+  final GameInfo game;
+  final bool flipped;
+  const AnalysisPage({super.key, required this.game, this.flipped = false});
+  @override
+  State<AnalysisPage> createState() => _AnalysisPageState();
+}
+
+class _AnalysisPageState extends State<AnalysisPage> {
+  final main = <Node>[];
+  int? varBase;
+  final variation = <Node>[];
+  int pos = 0;
+  int analysed = 0;
+  bool done = false;
+  late bool flipped = widget.flipped;
+  int moveKey = 0;
+  FlyBadge? fly;
+  int flyId = 0;
+  // preview of best move / explanation line
+  List<PlayedMove>? preview;
+  int previewIdx = 0;
+  String? previewTitle;
+  String? explainText;
+  final focus = FocusNode();
+
+  List<Node> get line => varBase == null ? main : [...main.take(varBase! + 1), ...variation];
+  Node get cur => line[pos];
+
+  @override
+  void initState() {
+    super.initState();
+    main.add(Node(startFen, null));
+    for (final m in parsePgn(widget.game.pgn)) {
+      main.add(Node(m.fenAfter, m));
+    }
+    _analyse();
+  }
+
+  Future<void> _analyse() async {
+    // a few in parallel to keep it quick
+    final queue = List.generate(main.length, (i) => i);
+    Future<void> worker() async {
+      while (queue.isNotEmpty && mounted) {
+        final i = queue.removeAt(0);
+        main[i].eval = await evaluate(main[i].fen);
+        if (mounted) setState(() => analysed++);
+      }
+    }
+    await Future.wait(List.generate(4, (_) => worker()));
+    for (var i = 1; i < main.length; i++) {
+      final prevLoss = i >= 2 ? moveLoss(main[i - 1].move!, main[i - 2].eval!, main[i - 1].eval!) : 0.0;
+      main[i].cls = classify(main[i].move!, main[i - 1].eval!, main[i].eval!, i - 1, prevOpponentLoss: prevLoss);
+    }
+    if (mounted) setState(() => done = true);
+  }
+
+  double accuracy(bool white) {
+    final losses = <double>[];
+    for (var i = 1; i < main.length; i++) {
+      if (whiteToMove(main[i - 1].fen) == white && main[i].eval != null && main[i - 1].eval != null) {
+        losses.add(moveLoss(main[i].move!, main[i - 1].eval!, main[i].eval!));
+      }
+    }
+    if (losses.isEmpty) return 100;
+    return losses.map(accuracyFromLoss).reduce((a, b) => a + b) / losses.length;
+  }
+
+  void go(int p) {
+    if (p < 0 || p >= line.length) return;
+    final forward = p == pos + 1;
+    setState(() {
+      preview = null;
+      explainText = null;
+      if (varBase != null && p <= varBase!) {
+        varBase = null;
+        variation.clear();
+      }
+      pos = p;
+      moveKey++;
+    });
+    final m = cur.move;
+    if (m != null && forward) Sfx.forMove(m);
+    if (m != null && !forward) Sfx.play('move-self');
+    _maybeFly();
+    if (pos == main.length - 1 && varBase == null) _endFly();
+  }
+
+  void _maybeFly() {
+    final c = cur.cls;
+    final m = cur.move;
+    if (m == null || c == null) return;
+    if (c == MoveClass.brilliant || c == MoveClass.great) {
+      setState(() => fly = FlyBadge(c.label, m.san, c.symbol, m.to, c.color, ++flyId));
+    }
+  }
+
+  void _endFly() {
+    final info = _endInfo();
+    if (info == null) return;
+    setState(() => fly = FlyBadge(info.$1, info.$2, info.$3, info.$4, info.$5, ++flyId));
+  }
+
+  /// (title, subtitle, symbol, square, colour) for the game result.
+  (String, String, String, String, Color)? _endInfo() {
+    final r = widget.game.result;
+    if (r != '1-0' && r != '0-1' && r != '1/2-1/2') return null;
+    final fen = main.last.fen;
+    if (r == '1/2-1/2') return ('Draw', '½-½', '½', kingSquare(fen, 'w') ?? 'e1', Colors.grey);
+    final winner = r == '1-0' ? 'w' : 'b';
+    final mated = main.last.move?.mate == true;
+    final term = (widget.game.termination ?? '').toLowerCase();
+    final how = mated ? 'by checkmate' : term.contains('time') ? 'on time' : term.contains('resign') ? 'by resignation' : '';
+    final name = winner == 'w' ? widget.game.white : widget.game.black;
+    return ('$name wins', how, '♚', kingSquare(fen, winner) ?? 'e1', const Color(0xFF81B64C));
+  }
+
+  Map<String, BadgeInfo> _badges() {
+    final out = <String, BadgeInfo>{};
+    if (preview != null) return out;
+    final c = cur.cls, m = cur.move;
+    if (c != null && m != null) out[m.to] = BadgeInfo(c.symbol, c.color);
+    if (varBase == null && pos == main.length - 1) {
+      final info = _endInfo();
+      if (info != null) {
+        out[info.$4] = BadgeInfo(info.$3, info.$5);
+        final r = widget.game.result;
+        if (r != '1/2-1/2') {
+          final loser = r == '1-0' ? 'b' : 'w';
+          final k = kingSquare(main.last.fen, loser);
+          if (k != null) out[k] = BadgeInfo(main.last.move?.mate == true ? '#' : '⚑', const Color(0xFFFA412D));
+        } else {
+          final k = kingSquare(main.last.fen, 'b');
+          if (k != null) out[k] = const BadgeInfo('½', Colors.grey);
+        }
+      }
+    }
+    return out;
+  }
+
+  List<Arrow> _arrows() {
+    if (preview != null) {
+      if (previewIdx == 0) return [];
+      final m = preview![previewIdx - 1];
+      return [Arrow(m.from, m.to, const Color(0xCC81B64C))];
+    }
+    final m = cur.move;
+    if (m == null) return [];
+    final b = parseBoard(m.fenAfter);
+    final me = m.fenBefore.split(' ')[1];
+    final out = <Arrow>[];
+    for (final s in attacksFrom(b, m.to)) {
+      final p = b[s];
+      if (p != null && p[0] != me && p[1] != 'k') out.add(Arrow(m.to, s, const Color(0xB3E06C3C)));
+      if (p == null && ['d4', 'e4', 'd5', 'e5'].contains(s) && m.piece != 'p') {
+        out.add(Arrow(m.to, s, const Color(0x9948A0DC)));
+      }
+    }
+    return out.take(3).toList();
+  }
+
+  Future<void> userMove(String from, String to) async {
+    final base = preview != null ? preview![previewIdx == 0 ? 0 : previewIdx - 1].fenAfter : cur.fen;
+    if (preview != null) {
+      setState(() => preview = null);
+      if (previewIdx > 0) return; // keep it simple: leave preview first
+    }
+    final piece = parseBoard(base)[from];
+    final promo = piece?[1] == 'p' && (to[1] == '8' || to[1] == '1') ? 'q' : null;
+    final m = applyMove(base, {'from': from, 'to': to, if (promo != null) 'promotion': promo});
+    if (m == null) return;
+    Sfx.forMove(m);
+    // Following the real game? just step forward.
+    if (varBase == null && pos + 1 < main.length && main[pos + 1].move!.uci == m.uci) {
+      go(pos + 1);
+      return;
+    }
+    final node = Node(m.fenAfter, m, variation: true);
+    setState(() {
+      if (varBase == null) {
+        varBase = pos;
+        variation.clear();
+      } else {
+        variation.removeRange(pos - varBase!, variation.length);
+      }
+      variation.add(node);
+      pos = line.length - 1;
+      moveKey++;
+      explainText = null;
+    });
+    final before = line[pos - 1];
+    before.eval ??= await evaluate(before.fen);
+    node.eval = await evaluate(node.fen);
+    node.cls = classify(m, before.eval!, node.eval!, 99); // variations are not book / not scored
+    if (mounted) setState(() {});
+    _maybeFly();
+  }
+
+  void showBest() {
+    if (pos == 0) return;
+    final before = line[pos - 1];
+    final e = before.eval;
+    if (e == null || e.best.isEmpty) return;
+    _startPreview(before.fen, e.line.isEmpty ? [e.best] : e.line.take(1).toList(), 'Best was');
+  }
+
+  void explain() {
+    if (pos == 0) return;
+    final before = line[pos - 1], node = cur;
+    final m = node.move!, eb = before.eval, ea = node.eval;
+    if (eb == null || ea == null) return;
+    final cls = node.cls ?? MoveClass.good;
+    final b = StringBuffer(coachLine(cls, m.san))..write(' ');
+    b.write(describeIdea(m));
+    final bestSan = sanLine(before.fen, [eb.best], max: 1);
+    if (cls.isBad) {
+      final refute = sanLine(node.fen, ea.line, max: 6);
+      b.write(' The eval goes from ${eb.label} to ${ea.label}.');
+      if (refute.isNotEmpty) b.write(' Your opponent can answer with ${refute.first}, for example: ${numberedLine(node.fen, refute)}.');
+      if (bestSan.isNotEmpty) b.write(' Instead, ${bestSan.first} was stronger.');
+      setState(() => explainText = b.toString());
+      _startPreview(node.fen, ea.line.take(6).toList(), 'Why it fails', keepText: true);
+    } else {
+      final follow = sanLine(node.fen, ea.line, max: 6);
+      b.write(' The position stays at ${ea.label}.');
+      if (follow.isNotEmpty) b.write(' The likely continuation is ${numberedLine(node.fen, follow)}.');
+      setState(() => explainText = b.toString());
+      _startPreview(node.fen, ea.line.take(6).toList(), 'Engine line', keepText: true);
+    }
+  }
+
+  void _startPreview(String fen, List<String> ucis, String title, {bool keepText = false}) {
+    final moves = <PlayedMove>[];
+    var f = fen;
+    for (final u in ucis) {
+      final m = applyUci(f, u);
+      if (m == null) break;
+      moves.add(m);
+      f = m.fenAfter;
+    }
+    if (moves.isEmpty) return;
+    setState(() {
+      preview = moves;
+      previewIdx = 1;
+      previewTitle = title;
+      if (!keepText) explainText = null;
+      moveKey++;
+    });
+    Sfx.forMove(moves.first);
+  }
+
+  void previewStep(int d) {
+    if (preview == null) return;
+    final n = (previewIdx + d).clamp(0, preview!.length);
+    if (n == previewIdx) return;
+    setState(() {
+      previewIdx = n;
+      moveKey++;
+    });
+    if (d > 0) Sfx.forMove(preview![n - 1]);
+  }
+
+  String get boardFen => preview != null
+      ? (previewIdx == 0 ? preview!.first.fenBefore : preview![previewIdx - 1].fenAfter)
+      : cur.fen;
+  PlayedMove? get boardMove => preview != null ? (previewIdx == 0 ? null : preview![previewIdx - 1]) : cur.move;
+
+  void back() => preview != null ? previewStep(-1) : go(pos - 1);
+  void fwd() => preview != null ? previewStep(1) : go(pos + 1);
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.of(context).size.width > 900;
+    final evalNode = preview != null ? null : cur.eval;
+    final board = ChessBoard(
+      fen: boardFen,
+      lastMove: boardMove,
+      moveKey: moveKey,
+      arrows: _arrows(),
+      badges: _badges(),
+      fly: fly,
+      flipped: flipped,
+      onMove: userMove,
+    );
+    final boardRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        EvalBar(eval: evalNode ?? (preview != null ? null : null), flipped: flipped),
+        const SizedBox(width: 6),
+        Flexible(child: board),
+      ],
+    );
+    final players = (String name, String? elo, bool white) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(color: white ? Colors.white : Colors.black, borderRadius: BorderRadius.circular(4)),
+            ),
+            const SizedBox(width: 8),
+            Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (elo != null) Text('  ($elo)', style: const TextStyle(color: Colors.white54)),
+          ]),
+        );
+    final top = flipped ? players(widget.game.white, widget.game.whiteElo, true) : players(widget.game.black, widget.game.blackElo, false);
+    final bottom = flipped ? players(widget.game.black, widget.game.blackElo, false) : players(widget.game.white, widget.game.whiteElo, true);
+
+    final boardColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [top, Flexible(child: boardRow), bottom],
+    );
+
+    final side = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!done)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(children: [
+              Text('Analysing… $analysed / ${main.length}', style: const TextStyle(color: Colors.white70)),
+              const SizedBox(height: 6),
+              LinearProgressIndicator(value: analysed / main.length, color: kGreen, backgroundColor: kPanel2),
+            ]),
+          ),
+        _coach(),
+        const SizedBox(height: 10),
+        if (done)
+          Row(children: [
+            _accCard(widget.game.white, accuracy(true), true),
+            const SizedBox(width: 8),
+            _accCard(widget.game.black, accuracy(false), false),
+          ]),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 90,
+          child: EvalGraph(nodes: main, pos: varBase ?? pos, onTap: go),
+        ),
+        const SizedBox(height: 10),
+        Expanded(child: _moveTable()),
+        _controls(),
+      ],
+    );
+
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): back,
+            const SingleActivator(LogicalKeyboardKey.arrowRight): fwd,
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () => go(0),
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () => go(line.length - 1),
+            const SingleActivator(LogicalKeyboardKey.keyF): () => setState(() => flipped = !flipped),
+          },
+          child: Focus(
+            autofocus: true,
+            focusNode: focus,
+            child: Column(children: [
+              Row(children: [
+                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back)),
+                Expanded(
+                  child: Text('${widget.game.white} vs ${widget.game.black}  ·  ${widget.game.result}',
+                      overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                ),
+                IconButton(
+                    tooltip: 'Flip board',
+                    onPressed: () => setState(() => flipped = !flipped),
+                    icon: const Icon(Icons.swap_vert)),
+              ]),
+              Expanded(
+                child: wide
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Expanded(flex: 3, child: Center(child: boardColumn)),
+                          const SizedBox(width: 18),
+                          SizedBox(width: 400, child: side),
+                        ]),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Column(children: [
+                          boardColumn,
+                          const SizedBox(height: 6),
+                          Expanded(child: side),
+                        ]),
+                      ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _accCard(String name, double acc, bool white) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: kPanel, borderRadius: BorderRadius.circular(10)),
+          child: Column(children: [
+            Text(name, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(color: white ? Colors.white : Colors.black, borderRadius: BorderRadius.circular(6)),
+              child: Text(acc.toStringAsFixed(1),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: white ? Colors.black : Colors.white)),
+            ),
+          ]),
+        ),
+      );
+
+  Widget _coach() {
+    String text;
+    MoveClass? c;
+    EngineResult? e;
+    if (preview != null) {
+      final sans = preview!.map((m) => m.san).toList();
+      text = explainText ?? '$previewTitle ${numberedLine(preview!.first.fenBefore, sans)}';
+      if (explainText == null) text = '$previewTitle ${sans.first}. ${describeIdea(preview!.first)}';
+    } else if (cur.move == null) {
+      text = done ? 'Let\'s review this game! Use the arrows to step through the moves.' : 'Reviewing your game…';
+    } else {
+      c = cur.cls;
+      e = cur.eval;
+      text = c == null ? '${cur.move!.san}…' : coachLine(c, cur.move!.san);
+      if (cur.variation) text += ' (your variation — not scored)';
+    }
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('$pos-$previewIdx-${preview != null}-${explainText != null}'),
+      tween: Tween(begin: 0.9, end: 1),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutBack,
+      builder: (context, v, child) => Transform.scale(scale: v, alignment: Alignment.topLeft, child: child),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 52,
+          height: 52,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(colors: [Color(0xFF81B64C), Color(0xFF3E6A1F)]),
+          ),
+          child: const Icon(Icons.psychology_alt, size: 32, color: Colors.white),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                if (c != null) ...[
+                  CircleAvatar(
+                      radius: 11,
+                      backgroundColor: c.color,
+                      child: Text(c.symbol, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white))),
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                    child: Text(text,
+                        style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600, fontSize: 14))),
+                if (e != null)
+                  Container(
+                    margin: const EdgeInsets.only(left: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                        color: e.cp >= 0 ? Colors.white : Colors.black,
+                        border: Border.all(color: Colors.black26),
+                        borderRadius: BorderRadius.circular(6)),
+                    child: Text(e.label,
+                        style: TextStyle(fontWeight: FontWeight.w800, color: e.cp >= 0 ? Colors.black : Colors.white)),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                if (preview == null && cur.move != null && c != null && c != MoveClass.best && c != MoveClass.book && c != MoveClass.brilliant && c != MoveClass.great)
+                  _pill('Best', Icons.star, kGreen, showBest),
+                if (preview == null && cur.move != null && c != null) _pill('Explain', Icons.lightbulb, const Color(0xFF5C8BB0), explain),
+                if (preview != null) ...[
+                  _pill('', Icons.chevron_left, Colors.black54, () => previewStep(-1)),
+                  _pill('', Icons.chevron_right, Colors.black54, () => previewStep(1)),
+                  _pill('Back to game', Icons.close, Colors.black54, () => setState(() {
+                        preview = null;
+                        explainText = null;
+                        moveKey++;
+                      })),
+                ],
+              ]),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _pill(String label, IconData icon, Color col, VoidCallback onTap) => Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: Material(
+          color: col,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 16, color: Colors.white),
+                if (label.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                ],
+              ]),
+            ),
+          ),
+        ),
+      );
+
+  Widget _moveTable() {
+    final rows = <Widget>[];
+    for (var i = 1; i < main.length; i += 2) {
+      rows.add(Container(
+        color: (i ~/ 2).isEven ? kPanel : kPanel2,
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [
+          SizedBox(width: 40, child: Text(' ${(i + 1) ~/ 2}.', style: const TextStyle(color: Colors.white54))),
+          Expanded(child: _moveCell(i)),
+          Expanded(child: i + 1 < main.length ? _moveCell(i + 1) : const SizedBox()),
+        ]),
+      ));
+      if (varBase != null && (varBase == i || varBase == i + 1) && variation.isNotEmpty) {
+        rows.add(Container(
+          color: const Color(0xFF1E1C1A),
+          padding: const EdgeInsets.all(6),
+          child: Wrap(spacing: 6, children: [
+            for (var k = 0; k < variation.length; k++)
+              GestureDetector(
+                onTap: () => go(varBase! + 1 + k),
+                child: Text(
+                  '${variation[k].cls?.symbol ?? ''} ${variation[k].move!.san}',
+                  style: TextStyle(
+                    color: pos == varBase! + 1 + k ? Colors.white : Colors.white60,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ),
+          ]),
+        ));
+      }
+    }
+    return Container(
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), color: kPanel),
+      clipBehavior: Clip.antiAlias,
+      child: ListView(children: rows),
+    );
+  }
+
+  Widget _moveCell(int i) {
+    final n = main[i];
+    final active = varBase == null && pos == i;
+    return InkWell(
+      onTap: () => go(i),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF4B4847) : null,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(children: [
+          if (n.cls != null)
+            Container(
+              width: 16,
+              height: 16,
+              margin: const EdgeInsets.only(right: 5),
+              decoration: BoxDecoration(color: n.cls!.color, shape: BoxShape.circle),
+              alignment: Alignment.center,
+              child: FittedBox(child: Text(n.cls!.symbol, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900))),
+            ),
+          Flexible(child: Text(n.move!.san, style: const TextStyle(fontWeight: FontWeight.w600))),
+        ]),
+      ),
+    );
+  }
+
+  Widget _controls() => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(children: [
+          for (final b in [
+            (Icons.first_page, () => go(0)),
+            (Icons.chevron_left, back),
+            (Icons.chevron_right, fwd),
+            (Icons.last_page, () => go(line.length - 1)),
+          ])
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: kPanel2, padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+                  onPressed: b.$2,
+                  child: Icon(b.$1, size: 28, color: Colors.white),
+                ),
+              ),
+            ),
+        ]),
+      );
+}
+
+class EvalBar extends StatelessWidget {
+  final EngineResult? eval;
+  final bool flipped;
+  const EvalBar({super.key, required this.eval, required this.flipped});
+  @override
+  Widget build(BuildContext context) {
+    final w = eval == null ? 50.0 : winPct(eval!.cp, true);
+    return Container(
+      width: 26,
+      decoration: BoxDecoration(color: const Color(0xFF403D39), borderRadius: BorderRadius.circular(4)),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(builder: (context, c) {
+        return Stack(children: [
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+            left: 0,
+            right: 0,
+            top: flipped ? 0 : c.maxHeight * (1 - w / 100),
+            bottom: flipped ? c.maxHeight * (1 - w / 100) : 0,
+            child: Container(color: Colors.white),
+          ),
+          if (eval != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: (w >= 50) == flipped ? 4 : null,
+              bottom: (w >= 50) != flipped ? 4 : null,
+              child: Text(
+                eval!.label.replaceAll('+', ''),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: w >= 50 ? Colors.black : Colors.white),
+              ),
+            ),
+        ]);
+      }),
+    );
+  }
+}
+
+class EvalGraph extends StatelessWidget {
+  final List<Node> nodes;
+  final int pos;
+  final void Function(int) onTap;
+  const EvalGraph({super.key, required this.nodes, required this.pos, required this.onTap});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, c) => GestureDetector(
+          onTapDown: (d) => onTap(((d.localPosition.dx / c.maxWidth) * (nodes.length - 1)).round().clamp(0, nodes.length - 1)),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: CustomPaint(size: Size(c.maxWidth, c.maxHeight), painter: _GraphPainter(nodes, pos)),
+          ),
+        ),
+      );
+}
+
+class _GraphPainter extends CustomPainter {
+  final List<Node> nodes;
+  final int pos;
+  _GraphPainter(this.nodes, this.pos);
+  @override
+  void paint(Canvas c, Size s) {
+    c.drawRect(Offset.zero & s, Paint()..color = const Color(0xFF3A3836));
+    if (nodes.length < 2) return;
+    double x(int i) => i / (nodes.length - 1) * s.width;
+    double y(Node n) => s.height * (1 - winPct(n.eval?.cp ?? 0, true) / 100);
+    final path = Path()..moveTo(0, s.height);
+    for (var i = 0; i < nodes.length; i++) {
+      path.lineTo(x(i), y(nodes[i]));
+    }
+    path
+      ..lineTo(s.width, s.height)
+      ..close();
+    c.drawPath(path, Paint()..color = const Color(0xFFF0F0F0));
+    c.drawLine(Offset(0, s.height / 2), Offset(s.width, s.height / 2), Paint()..color = Colors.black26);
+    c.drawLine(Offset(x(pos), 0), Offset(x(pos), s.height), Paint()..color = const Color(0xFF81B64C)..strokeWidth = 2);
+    for (var i = 1; i < nodes.length; i++) {
+      final cl = nodes[i].cls;
+      if (cl == null) continue;
+      if ([MoveClass.blunder, MoveClass.mistake, MoveClass.brilliant, MoveClass.great, MoveClass.miss].contains(cl)) {
+        c.drawCircle(Offset(x(i), y(nodes[i])), 4, Paint()..color = cl.color);
+      }
+    }
+    final p = nodes[min(pos, nodes.length - 1)];
+    c.drawCircle(Offset(x(pos), y(p)), 5, Paint()..color = const Color(0xFF81B64C));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => true;
+}
