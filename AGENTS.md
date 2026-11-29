@@ -40,3 +40,6 @@ use the editor.
 - Derive board animation from the actual old/new FEN transition and suppress travel after drag release; why: backward steps must reverse the outgoing move rather than replay the previous move.
 - The TanStack home embeds the shared compiled chess client from public/chess; why: preview and packaged Windows app must exercise the same chess UI rather than separate implementations.
 - Build Android with Flutter 3.38.3 and the existing Gradle 8 settings, with two workers; why: current audio libraries do not support newer built-in Kotlin/AGP 9 tooling.
+- Electron serves packaged Flutter files on a loopback HTTP origin with explicit WASM MIME types; why: CanvasKit and Stockfish workers must not depend on custom-protocol support.
+- Celebration glyphs are extracted from the official supplied artwork and reused in both flying and resting badges; why: animation must never swap graphics at completion.
+- Explanations replay the post-move opponent line and track net material from the mover's perspective; why: bad moves must explain the refutation, not praise the mover's idea.

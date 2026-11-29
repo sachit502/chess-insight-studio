@@ -19,8 +19,18 @@ class GameInfo {
   final String white, black, result, pgn, site, date;
   final String? whiteElo, blackElo;
   final String? termination, timeClass;
-  GameInfo(this.white, this.black, this.result, this.pgn, this.site, this.date,
-      {this.whiteElo, this.blackElo, this.termination, this.timeClass});
+  GameInfo(
+    this.white,
+    this.black,
+    this.result,
+    this.pgn,
+    this.site,
+    this.date, {
+    this.whiteElo,
+    this.blackElo,
+    this.termination,
+    this.timeClass,
+  });
 }
 
 class AnalysisPage extends StatefulWidget {
@@ -49,6 +59,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
   // preview of best move / explanation line
   List<PlayedMove>? preview;
   int previewIdx = 0;
+  bool bestAnimating = false;
   String? previewTitle;
   String? explainText;
   final focus = FocusNode();
@@ -80,8 +91,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
         // Block body: returning the removed future would make whenComplete
         // wait on itself and stall the analysis forever.
         _loadNode(node).whenComplete(() {
-      requests.remove(node);
-    });
+          requests.remove(node);
+        });
   }
 
   Future<bool> _loadNode(Node node) async {
@@ -112,8 +123,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
           : 0.0;
       main[i].cls =
           isBookSequence(main.skip(1).take(i).map((n) => n.move!).toList())
-              ? MoveClass.book
-              : classify(m, before, after, i - 1, prevOpponentLoss: prevLoss);
+          ? MoveClass.book
+          : classify(m, before, after, i - 1, prevOpponentLoss: prevLoss);
     }
     done = analysed == main.length;
   }
@@ -187,17 +198,21 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final m = cur.move;
     // Only Great and Brilliant get the pill-to-circle celebration.
     if (m == null || !shouldCelebrateMove(c)) return;
-    setState(() => fly = [
-          FlyBadge(c!.label, m.san, moveBadgeAsset(c), m.to, c.color, ++flyId)
-        ]);
+    setState(
+      () => fly = [
+        FlyBadge(c!.label, m.san, moveBadgeAsset(c), m.to, c.color, ++flyId),
+      ],
+    );
   }
 
   void _endFly() {
     final marks = _endMarks();
     if (marks.isEmpty) return;
-    setState(() => fly = [
-          for (final k in marks) FlyBadge(k.$1, '', k.$2, k.$3, k.$4, ++flyId)
-        ]);
+    setState(
+      () => fly = [
+        for (final k in marks) FlyBadge(k.$1, '', k.$2, k.$3, k.$4, ++flyId),
+      ],
+    );
   }
 
   static const _win = Color(0xFF81B64C),
@@ -215,20 +230,23 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final fen = cur.fen;
     final position = ch.Chess.fromFEN(fen);
     final mated = cur.move?.mate == true || position.in_checkmate;
-    final r = terminalResult(fen,
-        recordedResult: atOriginalEnd ? widget.game.result : null);
+    final r = terminalResult(
+      fen,
+      recordedResult: atOriginalEnd ? widget.game.result : null,
+    );
     if (r == null) return [];
     final wk = kingSquare(fen, 'w'), bk = kingSquare(fen, 'b');
     if (wk == null || bk == null) return [];
-    final term =
-        atOriginalEnd ? (widget.game.termination ?? '').toLowerCase() : '';
+    final term = atOriginalEnd
+        ? (widget.game.termination ?? '').toLowerCase()
+        : '';
     if (r == '1/2-1/2') {
       final title = term.contains('stalemate') || position.in_stalemate
           ? 'Stalemate'
           : 'Draw';
       return [
         (title, _endAsset('draw', 'w'), wk, _draw),
-        (title, _endAsset('draw', 'b'), bk, _draw)
+        (title, _endAsset('draw', 'b'), bk, _draw),
       ];
     }
     final whiteWon = r == '1-0';
@@ -236,15 +254,15 @@ class _AnalysisPageState extends State<AnalysisPage> {
     final kind = mated
         ? 'checkmate'
         : term.contains('time')
-            ? 'timeout'
-            : 'resign';
+        ? 'timeout'
+        : 'resign';
     final loseTitle = mated
         ? 'Checkmate'
         : term.contains('time')
-            ? 'Timeout'
-            : term.contains('abandon')
-                ? 'Abandoned'
-                : 'Resigned';
+        ? 'Timeout'
+        : term.contains('abandon')
+        ? 'Abandoned'
+        : 'Resigned';
     return [
       ('Winner', 'assets/badges/winner.png', whiteWon ? wk : bk, _win),
       (loseTitle, _endAsset(kind, loserColor), whiteWon ? bk : wk, _lose),
@@ -272,31 +290,45 @@ class _AnalysisPageState extends State<AnalysisPage> {
     if (preview != null) {
       if (previewIdx == 0) return [];
       final m = preview![previewIdx - 1];
-      return tacticalLines(m)
-          .map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C)))
-          .toList();
+      return tacticalLines(
+        m,
+      ).map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C))).toList();
     }
     final m = cur.move;
     if (m == null) return [];
-    return tacticalLines(m)
-        .map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C)))
-        .toList();
+    return tacticalLines(
+      m,
+    ).map((l) => Arrow(l.$1, l.$2, const Color(0xB3E06C3C))).toList();
   }
 
   Future<void> userMove(String from, String to, String? promotion) async {
+    if (bestAnimating) return;
     if (preview != null) {
+      final basePosition = pos - 1;
+      final alternative = previewTitle == 'Best was';
+      final playedPreview = preview!.take(previewIdx).toList();
       setState(() {
+        if (alternative) {
+          varBase = basePosition;
+          variation.clear();
+          variation.addAll(
+            playedPreview.map(
+              (m) => Node(m.fenAfter, m, variation: true)..cls = MoveClass.best,
+            ),
+          );
+          pos = basePosition + playedPreview.length;
+        }
         preview = null;
         explainText = null;
         fly = null;
       });
-      return;
+      if (!alternative) return;
     }
     final base = cur.fen;
     final m = applyMove(base, {
       'from': from,
       'to': to,
-      if (promotion != null) 'promotion': promotion
+      if (promotion != null) 'promotion': promotion,
     });
     if (m == null) return;
     Sfx.forMove(m);
@@ -333,7 +365,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   Future<void> showBest() async {
-    if (pos == 0) return;
+    if (pos == 0 || bestAnimating) return;
     final node = cur, before = line[pos - 1];
     final ok = await _ensure(before);
     if (!mounted || cur != node || !ok) return;
@@ -342,7 +374,32 @@ class _AnalysisPageState extends State<AnalysisPage> {
       setState(() => explainText = 'This position has no legal moves.');
       return;
     }
-    _startPreview(before.fen, [e.best], 'Best was');
+    final best = applyUci(before.fen, e.best);
+    if (best == null) return;
+    // Stage one uses the outgoing game move for its exact reverse transition.
+    setState(() {
+      bestAnimating = true;
+      preview = [best];
+      previewIdx = 0;
+      previewTitle = 'Best was';
+      explainText = null;
+      fly = null;
+      moveKey++;
+    });
+    Sfx.play('move-self');
+    await Future<void>.delayed(const Duration(milliseconds: 440));
+    if (!mounted) return;
+    if (previewTitle != 'Best was' || cur != node || preview == null) {
+      setState(() => bestAnimating = false);
+      return;
+    }
+    setState(() {
+      previewIdx = 1;
+      bestAnimating = false;
+      moveKey++;
+    });
+    Sfx.forMove(best);
+    _updatePreviewEval();
   }
 
   Future<void> explain() async {
@@ -356,33 +413,35 @@ class _AnalysisPageState extends State<AnalysisPage> {
     node.cls ??= classify(m, eb, ea, 99);
     final cls = node.cls!;
     final b = StringBuffer(coachLine(cls, m.san))..write(' ');
-    b.write(describeIdea(m));
+    b.write(explainConsequence(m, cls, ea));
     final bestSan = sanLine(before.fen, [eb.best], max: 1);
     if (cls.isBad) {
-      final refute = sanLine(node.fen, ea.line, max: 6);
-      b.write(' The eval goes from ${eb.label} to ${ea.label}.');
-      if (refute.isNotEmpty)
-        b.write(
-            ' Your opponent can answer with ${refute.first}, for example: ${numberedLine(node.fen, refute)}.');
       if (bestSan.isNotEmpty)
         b.write(' Instead, ${bestSan.first} was stronger.');
       setState(() => explainText = b.toString());
-      _startPreview(node.fen, ea.line.take(6).toList(), 'Why it fails',
-          keepText: true);
+      _startPreview(
+        node.fen,
+        ea.line.take(6).toList(),
+        'Why it fails',
+        keepText: true,
+      );
     } else {
-      final follow = sanLine(node.fen, ea.line, max: 6);
-      b.write(' The position stays at ${ea.label}.');
-      if (follow.isNotEmpty)
-        b.write(
-            ' The likely continuation is ${numberedLine(node.fen, follow)}.');
       setState(() => explainText = b.toString());
-      _startPreview(node.fen, ea.line.take(6).toList(), 'Engine line',
-          keepText: true);
+      _startPreview(
+        node.fen,
+        ea.line.take(6).toList(),
+        'Engine line',
+        keepText: true,
+      );
     }
   }
 
-  void _startPreview(String fen, List<String> ucis, String title,
-      {bool keepText = false}) {
+  void _startPreview(
+    String fen,
+    List<String> ucis,
+    String title, {
+    bool keepText = false,
+  }) {
     final moves = <PlayedMove>[];
     var f = fen;
     for (final u in ucis) {
@@ -417,8 +476,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
 
   String get boardFen => preview != null
       ? (previewIdx == 0
-          ? preview!.first.fenBefore
-          : preview![previewIdx - 1].fenAfter)
+            ? preview!.first.fenBefore
+            : preview![previewIdx - 1].fenAfter)
       : cur.fen;
   PlayedMove? get boardMove => preview != null
       ? (previewIdx == 0 ? null : preview![previewIdx - 1])
@@ -438,6 +497,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   void back() {
+    if (bestAnimating) return;
     if (preview == null) return go(pos - 1);
     if (previewIdx > 0) {
       previewStep(-1);
@@ -452,6 +512,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   void fwd() {
+    if (bestAnimating) return;
     if (preview == null) return go(pos + 1);
     if (previewIdx == 0) {
       // Leaving the alternative at its starting position returns to the real
@@ -491,21 +552,24 @@ class _AnalysisPageState extends State<AnalysisPage> {
       ],
     );
     final players = (String name, String? elo, bool white) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                  color: white ? Colors.white : Colors.black,
-                  borderRadius: BorderRadius.circular(4)),
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: white ? Colors.white : Colors.black,
+              borderRadius: BorderRadius.circular(4),
             ),
-            const SizedBox(width: 8),
-            Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-            if (elo != null)
-              Text('  ($elo)', style: const TextStyle(color: Colors.white54)),
-          ]),
-        );
+          ),
+          const SizedBox(width: 8),
+          Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+          if (elo != null)
+            Text('  ($elo)', style: const TextStyle(color: Colors.white54)),
+        ],
+      ),
+    );
     final top = flipped
         ? players(widget.game.white, widget.game.whiteElo, true)
         : players(widget.game.black, widget.game.blackElo, false);
@@ -517,13 +581,22 @@ class _AnalysisPageState extends State<AnalysisPage> {
       mainAxisSize: MainAxisSize.min,
       children: [
         top,
-        Flexible(child: LayoutBuilder(builder: (context, c) {
-          final size = min(c.maxWidth, c.maxHeight + 32);
-          return Align(
-              alignment: Alignment.topCenter,
-              child: SizedBox(width: size, height: size - 32, child: boardRow));
-        })),
-        bottom
+        Flexible(
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final size = min(c.maxWidth, c.maxHeight + 32);
+              return Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: size,
+                  height: size - 32,
+                  child: boardRow,
+                ),
+              );
+            },
+          ),
+        ),
+        bottom,
       ],
     );
 
@@ -545,46 +618,61 @@ class _AnalysisPageState extends State<AnalysisPage> {
           child: Focus(
             autofocus: true,
             focusNode: focus,
-            child: Column(children: [
-              Row(children: [
-                IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back)),
-                Expanded(
-                  child: Text(
-                      '${widget.game.white} vs ${widget.game.black}  ·  ${widget.game.result}',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 16)),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                    Expanded(
+                      child: Text(
+                        '${widget.game.white} vs ${widget.game.black}  ·  ${widget.game.result}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Flip board',
+                      onPressed: () => setState(() => flipped = !flipped),
+                      icon: const Icon(Icons.swap_vert),
+                    ),
+                  ],
                 ),
-                IconButton(
-                    tooltip: 'Flip board',
-                    onPressed: () => setState(() => flipped = !flipped),
-                    icon: const Icon(Icons.swap_vert)),
-              ]),
-              Expanded(
-                child: wide
-                    ? Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: Row(
+                Expanded(
+                  child: wide
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
-                                  flex: 3, child: Center(child: boardColumn)),
+                                flex: 3,
+                                child: Center(child: boardColumn),
+                              ),
                               const SizedBox(width: 18),
                               SizedBox(width: 400, child: side),
-                            ]),
-                      )
-                    : ListView(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        children: [
-                          SizedBox(height: size.width + 30, child: boardColumn),
-                          const SizedBox(height: 8),
-                          side,
-                        ],
-                      ),
-              ),
-            ]),
+                            ],
+                          ),
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          children: [
+                            SizedBox(
+                              height: size.width + 30,
+                              child: boardColumn,
+                            ),
+                            const SizedBox(height: 8),
+                            side,
+                          ],
+                        ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -596,37 +684,50 @@ class _AnalysisPageState extends State<AnalysisPage> {
       if (reviewing)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: Column(children: [
-            Text('Analysing… $analysed / ${main.length}',
-                style: const TextStyle(color: Colors.white70)),
-            const SizedBox(height: 6),
-            LinearProgressIndicator(
+          child: Column(
+            children: [
+              Text(
+                'Analysing… $analysed / ${main.length}',
+                style: const TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 6),
+              LinearProgressIndicator(
                 value: main.isEmpty ? 0 : analysed / main.length,
                 color: kGreen,
-                backgroundColor: kPanel2),
-          ]),
+                backgroundColor: kPanel2,
+              ),
+            ],
+          ),
         ),
       if (!reviewing && !done)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Row(children: [
-            const Expanded(
-                child: Text('Some positions could not be analysed.',
-                    style: TextStyle(color: Colors.white70))),
-            TextButton.icon(
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Some positions could not be analysed.',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+              TextButton.icon(
                 onPressed: _analyse,
                 icon: const Icon(Icons.refresh),
-                label: const Text('Retry')),
-          ]),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
         ),
       _coach(),
       const SizedBox(height: 10),
       if (done && pos != 0)
-        Row(children: [
-          _accCard(widget.game.white, accuracy(true), true),
-          const SizedBox(width: 8),
-          _accCard(widget.game.black, accuracy(false), false),
-        ]),
+        Row(
+          children: [
+            _accCard(widget.game.white, accuracy(true), true),
+            const SizedBox(width: 8),
+            _accCard(widget.game.black, accuracy(false), false),
+          ],
+        ),
       const SizedBox(height: 10),
     ];
     if (!wide) {
@@ -634,8 +735,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ...progress,
-          if (pos == 0 && preview == null)
-            SizedBox(height: 500, child: _summary()),
+          if (pos == 0 && preview == null) _summary(scrollable: false),
           _controls(),
         ],
       );
@@ -648,8 +748,9 @@ class _AnalysisPageState extends State<AnalysisPage> {
           Expanded(child: _summary())
         else ...[
           SizedBox(
-              height: 90,
-              child: EvalGraph(nodes: main, pos: varBase ?? pos, onTap: go)),
+            height: 90,
+            child: EvalGraph(nodes: main, pos: varBase ?? pos, onTap: go),
+          ),
           const SizedBox(height: 10),
           Expanded(child: _moveTable()),
         ],
@@ -658,13 +759,15 @@ class _AnalysisPageState extends State<AnalysisPage> {
     );
   }
 
-  Widget _summary() {
+  Widget _summary({bool scrollable = true}) {
     int count(MoveClass grade, bool white) => main
         .skip(1)
-        .where((n) =>
-            n.cls == grade &&
-            n.move != null &&
-            whiteToMove(n.move!.fenBefore) == white)
+        .where(
+          (n) =>
+              n.cls == grade &&
+              n.move != null &&
+              whiteToMove(n.move!.fenBefore) == white,
+        )
         .length;
     const order = [
       MoveClass.brilliant,
@@ -676,88 +779,137 @@ class _AnalysisPageState extends State<AnalysisPage> {
       MoveClass.inaccuracy,
       MoveClass.mistake,
       MoveClass.miss,
-      MoveClass.blunder
+      MoveClass.blunder,
+      MoveClass.forced,
     ];
-    return Column(children: [
-      Expanded(
-          child: ListView(children: [
-        Row(children: [
+    final rows = <Widget>[
+      Row(
+        children: [
           const Expanded(child: Text('Players')),
           Expanded(
-              child: Text(widget.game.white,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis)),
+            child: Text(
+              widget.game.white,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           Expanded(
-              child: Text(widget.game.black,
-                  textAlign: TextAlign.center, overflow: TextOverflow.ellipsis))
-        ]),
-        const SizedBox(height: 12),
-        Row(children: [
+            child: Text(
+              widget.game.black,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
           const Expanded(child: Text('Accuracy')),
           Expanded(
-              child: Text(done ? accuracy(true).toStringAsFixed(1) : '—',
-                  textAlign: TextAlign.center)),
+            child: Text(
+              done ? accuracy(true).toStringAsFixed(1) : '—',
+              textAlign: TextAlign.center,
+            ),
+          ),
           Expanded(
-              child: Text(done ? accuracy(false).toStringAsFixed(1) : '—',
-                  textAlign: TextAlign.center))
-        ]),
-        const Divider(height: 28),
-        for (final grade in order)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 7),
-            child: Row(children: [
+            child: Text(
+              done ? accuracy(false).toStringAsFixed(1) : '—',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      ),
+      const Divider(height: 28),
+      for (final grade in order)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Row(
+            children: [
               Expanded(
-                  flex: 2,
-                  child: Text(grade.label,
-                      style: const TextStyle(fontWeight: FontWeight.w600))),
+                flex: 2,
+                child: Text(
+                  grade.label,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
               Expanded(
-                  child: Text('${count(grade, true)}',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: grade.color, fontWeight: FontWeight.w800))),
+                child: Text(
+                  '${count(grade, true)}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: grade.color,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
               MoveBadge(grade, size: 22),
               Expanded(
-                  child: Text('${count(grade, false)}',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: grade.color, fontWeight: FontWeight.w800))),
-            ]),
+                child: Text(
+                  '${count(grade, false)}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: grade.color,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
           ),
-      ])),
-      SizedBox(
+        ),
+    ];
+    return Column(
+      mainAxisSize: scrollable ? MainAxisSize.max : MainAxisSize.min,
+      children: [
+        if (scrollable) Expanded(child: ListView(children: rows)) else ...rows,
+        SizedBox(
           width: double.infinity,
           child: FilledButton(
             onPressed: main.length > 1 ? () => go(1) : null,
-            child: const Text('Start Review',
-                style: TextStyle(fontWeight: FontWeight.w800)),
-          )),
-    ]);
+            child: const Text(
+              'Start Review',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _accCard(String name, double acc, bool white) => Expanded(
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-              color: kPanel, borderRadius: BorderRadius.circular(10)),
-          child: Column(children: [
-            Text(name,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white60, fontSize: 12)),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                  color: white ? Colors.white : Colors.black,
-                  borderRadius: BorderRadius.circular(6)),
-              child: Text(acc.toStringAsFixed(1),
-                  style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      color: white ? Colors.black : Colors.white)),
+    child: Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: kPanel,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Text(
+            name,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: white ? Colors.white : Colors.black,
+              borderRadius: BorderRadius.circular(6),
             ),
-          ]),
-        ),
-      );
+            child: Text(
+              acc.toStringAsFixed(1),
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+                color: white ? Colors.black : Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _coach() {
     String text;
@@ -769,7 +921,8 @@ class _AnalysisPageState extends State<AnalysisPage> {
         e = previewEval;
       }
       final sans = preview!.map((m) => m.san).toList();
-      text = explainText ??
+      text =
+          explainText ??
           '$previewTitle ${numberedLine(preview!.first.fenBefore, sans)}';
       if (explainText == null)
         text = '$previewTitle ${sans.first}. ${describeIdea(preview!.first)}';
@@ -778,84 +931,115 @@ class _AnalysisPageState extends State<AnalysisPage> {
     } else {
       c = cur.cls;
       e = cur.eval;
-      text = explainText ??
+      text =
+          explainText ??
           (cur.failed || (pos > 0 && line[pos - 1].failed)
               ? 'Analysis unavailable for this position. Retry to see its evaluation.'
               : c == null
-                  ? '${cur.move!.san} — analysing…'
-                  : coachLine(c, cur.move!.san));
-      if (cur.variation) text += ' (your variation — not scored)';
+              ? '${cur.move!.san} — analysing…'
+              : coachLine(c, cur.move!.san));
+      if (cur.variation) text += ' (your variation)';
     }
     return TweenAnimationBuilder<double>(
       key: ValueKey(
-          '$pos-$previewIdx-${preview != null}-${explainText != null}'),
+        '$pos-$previewIdx-${preview != null}-${explainText != null}',
+      ),
       tween: Tween(begin: 0.9, end: 1),
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutBack,
       builder: (context, v, child) =>
           Transform.scale(scale: v, alignment: Alignment.topLeft, child: child),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Container(
-          width: 52,
-          height: 52,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            gradient:
-                LinearGradient(colors: [Color(0xFF81B64C), Color(0xFF3E6A1F)]),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: [Color(0xFF81B64C), Color(0xFF3E6A1F)],
+              ),
+            ),
+            child: const Icon(
+              Icons.psychology_alt,
+              size: 32,
+              color: Colors.white,
+            ),
           ),
-          child:
-              const Icon(Icons.psychology_alt, size: 32, color: Colors.white),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(12)),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                if (c != null) ...[
-                  MoveBadge(c, size: 22),
-                  const SizedBox(width: 6),
-                ],
-                Expanded(
-                    child: Text(text,
-                        style: const TextStyle(
+          const SizedBox(width: 10),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (c != null) ...[
+                        MoveBadge(c, size: 22),
+                        const SizedBox(width: 6),
+                      ],
+                      Expanded(
+                        child: Text(
+                          text,
+                          style: const TextStyle(
                             color: Colors.black87,
                             fontWeight: FontWeight.w600,
-                            fontSize: 14))),
-                if (e != null)
-                  Container(
-                    margin: const EdgeInsets.only(left: 6),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                        color: e.cp >= 0 ? Colors.white : Colors.black,
-                        border: Border.all(color: Colors.black26),
-                        borderRadius: BorderRadius.circular(6)),
-                    child: Text(e.label,
-                        style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: e.cp >= 0 ? Colors.black : Colors.white)),
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      if (e != null)
+                        Container(
+                          margin: const EdgeInsets.only(left: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: e.cp >= 0 ? Colors.white : Colors.black,
+                            border: Border.all(color: Colors.black26),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            e.label,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: e.cp >= 0 ? Colors.black : Colors.white,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-              ]),
-              const SizedBox(height: 8),
-              Row(children: [
-                if (preview == null && shouldShowBest(cur.cls))
-                  _pill('Best', Icons.star, kGreen, showBest),
-                if (preview == null && cur.move != null)
-                  _pill('Explain', Icons.lightbulb, const Color(0xFF5C8BB0),
-                      explain),
-                if (preview != null) ...[
-                  _pill('', Icons.chevron_left, Colors.black54, back),
-                  _pill('', Icons.chevron_right, Colors.black54, fwd),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      if (preview == null && shouldShowBest(cur.cls))
+                        _pill('Best', Icons.star, kGreen, showBest),
+                      if (preview == null && cur.move != null)
+                        _pill(
+                          'Explain',
+                          Icons.lightbulb,
+                          const Color(0xFF5C8BB0),
+                          explain,
+                        ),
+                      if (preview != null) ...[
+                        _pill('', Icons.chevron_left, Colors.black54, back),
+                        _pill('', Icons.chevron_right, Colors.black54, fwd),
+                      ],
+                    ],
+                  ),
                 ],
-              ]),
-            ]),
+              ),
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
@@ -870,15 +1054,22 @@ class _AnalysisPageState extends State<AnalysisPage> {
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 16, color: Colors.white),
-                if (label.isNotEmpty) ...[
-                  const SizedBox(width: 4),
-                  Text(label,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 16, color: Colors.white),
+                  if (label.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
                       style: const TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.w700)),
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ],
-              ]),
+              ),
             ),
           ),
         ),
@@ -887,45 +1078,63 @@ class _AnalysisPageState extends State<AnalysisPage> {
   Widget _moveTable() {
     final rows = <Widget>[];
     for (var i = 1; i < main.length; i += 2) {
-      rows.add(Container(
-        color: (i ~/ 2).isEven ? kPanel : kPanel2,
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(children: [
-          SizedBox(
-              width: 40,
-              child: Text(' ${(i + 1) ~/ 2}.',
-                  style: const TextStyle(color: Colors.white54))),
-          Expanded(child: _moveCell(i)),
-          Expanded(
-              child: i + 1 < main.length ? _moveCell(i + 1) : const SizedBox()),
-        ]),
-      ));
+      rows.add(
+        Container(
+          color: (i ~/ 2).isEven ? kPanel : kPanel2,
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 40,
+                child: Text(
+                  ' ${(i + 1) ~/ 2}.',
+                  style: const TextStyle(color: Colors.white54),
+                ),
+              ),
+              Expanded(child: _moveCell(i)),
+              Expanded(
+                child: i + 1 < main.length
+                    ? _moveCell(i + 1)
+                    : const SizedBox(),
+              ),
+            ],
+          ),
+        ),
+      );
       if (varBase != null &&
           (varBase == i || varBase == i + 1) &&
           variation.isNotEmpty) {
-        rows.add(Container(
-          color: const Color(0xFF1E1C1A),
-          padding: const EdgeInsets.all(6),
-          child: Wrap(spacing: 6, children: [
-            for (var k = 0; k < variation.length; k++)
-              GestureDetector(
-                onTap: () => go(varBase! + 1 + k),
-                child: Text(
-                  '${variation[k].cls?.symbol ?? ''} ${variation[k].move!.san}',
-                  style: TextStyle(
-                    color:
-                        pos == varBase! + 1 + k ? Colors.white : Colors.white60,
-                    fontStyle: FontStyle.italic,
+        rows.add(
+          Container(
+            color: const Color(0xFF1E1C1A),
+            padding: const EdgeInsets.all(6),
+            child: Wrap(
+              spacing: 6,
+              children: [
+                for (var k = 0; k < variation.length; k++)
+                  GestureDetector(
+                    onTap: () => go(varBase! + 1 + k),
+                    child: Text(
+                      '${variation[k].cls?.symbol ?? ''} ${variation[k].move!.san}',
+                      style: TextStyle(
+                        color: pos == varBase! + 1 + k
+                            ? Colors.white
+                            : Colors.white60,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-          ]),
-        ));
+              ],
+            ),
+          ),
+        );
       }
     }
     return Container(
-      decoration:
-          BoxDecoration(borderRadius: BorderRadius.circular(8), color: kPanel),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        color: kPanel,
+      ),
       clipBehavior: Clip.antiAlias,
       child: ListView(children: rows),
     );
@@ -943,44 +1152,54 @@ class _AnalysisPageState extends State<AnalysisPage> {
           color: active ? const Color(0xFF4B4847) : null,
           borderRadius: BorderRadius.circular(4),
         ),
-        child: Row(children: [
-          if (n.cls != null)
-            Padding(
+        child: Row(
+          children: [
+            if (n.cls != null)
+              Padding(
                 padding: const EdgeInsets.only(right: 5),
-                child: MoveBadge(n.cls!, size: 18)),
-          Flexible(
-              child: Text(n.move!.san,
-                  style: const TextStyle(fontWeight: FontWeight.w600))),
-        ]),
+                child: MoveBadge(n.cls!, size: 18),
+              ),
+            Flexible(
+              child: Text(
+                n.move!.san,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _controls() => Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Row(children: [
-          for (final b in [
-            (Icons.first_page, () => go(0)),
-            (Icons.chevron_left, back),
-            (Icons.chevron_right, fwd),
-            (Icons.last_page, () => go(line.length - 1)),
-          ])
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: kPanel2,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8))),
-                  onPressed: b.$2,
-                  child: Icon(b.$1, size: 28, color: Colors.white),
+    padding: const EdgeInsets.only(top: 8),
+    child: Row(
+      children: [
+        for (final b in [
+          (Icons.first_page, () => go(0)),
+          (Icons.chevron_left, back),
+          (Icons.chevron_right, fwd),
+          (Icons.last_page, () => go(line.length - 1)),
+        ])
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: kPanel2,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
                 ),
+                onPressed: b.$2,
+                child: Icon(b.$1, size: 28, color: Colors.white),
               ),
             ),
-        ]),
-      );
+          ),
+      ],
+    ),
+  );
 }
 
 class EvalBar extends StatelessWidget {
@@ -993,40 +1212,47 @@ class EvalBar extends StatelessWidget {
     return Container(
       width: 26,
       decoration: BoxDecoration(
-          color: const Color(0xFF403D39),
-          borderRadius: BorderRadius.circular(4)),
+        color: const Color(0xFF403D39),
+        borderRadius: BorderRadius.circular(4),
+      ),
       clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(builder: (context, c) {
-        if (eval == null)
-          return const Center(
-              child: Text('—', style: TextStyle(color: Colors.white70)));
-        return Stack(children: [
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 450),
-            curve: Curves.easeOutCubic,
-            left: 0,
-            right: 0,
-            top: flipped ? 0 : c.maxHeight * (1 - w / 100),
-            bottom: flipped ? c.maxHeight * (1 - w / 100) : 0,
-            child: Container(color: Colors.white),
-          ),
-          if (eval != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              top: (w >= 50) == flipped ? 4 : null,
-              bottom: (w >= 50) != flipped ? 4 : null,
-              child: Text(
-                eval!.label.replaceAll('+', ''),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    color: w >= 50 ? Colors.black : Colors.white),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          if (eval == null)
+            return const Center(
+              child: Text('—', style: TextStyle(color: Colors.white70)),
+            );
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 450),
+                curve: Curves.easeOutCubic,
+                left: 0,
+                right: 0,
+                top: flipped ? 0 : c.maxHeight * (1 - w / 100),
+                bottom: flipped ? c.maxHeight * (1 - w / 100) : 0,
+                child: Container(color: Colors.white),
               ),
-            ),
-        ]);
-      }),
+              if (eval != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: (w >= 50) == flipped ? 4 : null,
+                  bottom: (w >= 50) != flipped ? 4 : null,
+                  child: Text(
+                    eval!.label.replaceAll('+', ''),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      color: w >= 50 ? Colors.black : Colors.white,
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -1035,23 +1261,30 @@ class EvalGraph extends StatelessWidget {
   final List<Node> nodes;
   final int pos;
   final void Function(int) onTap;
-  const EvalGraph(
-      {super.key, required this.nodes, required this.pos, required this.onTap});
+  const EvalGraph({
+    super.key,
+    required this.nodes,
+    required this.pos,
+    required this.onTap,
+  });
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-        builder: (context, c) => GestureDetector(
-          onTapDown: (d) => onTap(
-              ((d.localPosition.dx / c.maxWidth) * (nodes.length - 1))
-                  .round()
-                  .clamp(0, nodes.length - 1)),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: CustomPaint(
-                size: Size(c.maxWidth, c.maxHeight),
-                painter: _GraphPainter(nodes, pos)),
-          ),
+    builder: (context, c) => GestureDetector(
+      onTapDown: (d) => onTap(
+        ((d.localPosition.dx / c.maxWidth) * (nodes.length - 1)).round().clamp(
+          0,
+          nodes.length - 1,
         ),
-      );
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: CustomPaint(
+          size: Size(c.maxWidth, c.maxHeight),
+          painter: _GraphPainter(nodes, pos),
+        ),
+      ),
+    ),
+  );
 }
 
 class _GraphPainter extends CustomPainter {
@@ -1072,14 +1305,18 @@ class _GraphPainter extends CustomPainter {
       ..lineTo(s.width, s.height)
       ..close();
     c.drawPath(path, Paint()..color = const Color(0xFFF0F0F0));
-    c.drawLine(Offset(0, s.height / 2), Offset(s.width, s.height / 2),
-        Paint()..color = Colors.black26);
     c.drawLine(
-        Offset(x(pos), 0),
-        Offset(x(pos), s.height),
-        Paint()
-          ..color = const Color(0xFF81B64C)
-          ..strokeWidth = 2);
+      Offset(0, s.height / 2),
+      Offset(s.width, s.height / 2),
+      Paint()..color = Colors.black26,
+    );
+    c.drawLine(
+      Offset(x(pos), 0),
+      Offset(x(pos), s.height),
+      Paint()
+        ..color = const Color(0xFF81B64C)
+        ..strokeWidth = 2,
+    );
     for (var i = 1; i < nodes.length; i++) {
       final cl = nodes[i].cls;
       if (cl == null) continue;
@@ -1088,14 +1325,17 @@ class _GraphPainter extends CustomPainter {
         MoveClass.mistake,
         MoveClass.brilliant,
         MoveClass.great,
-        MoveClass.miss
+        MoveClass.miss,
       ].contains(cl)) {
         c.drawCircle(Offset(x(i), y(nodes[i])), 4, Paint()..color = cl.color);
       }
     }
     final p = nodes[min(pos, nodes.length - 1)];
     c.drawCircle(
-        Offset(x(pos), y(p)), 5, Paint()..color = const Color(0xFF81B64C));
+      Offset(x(pos), y(p)),
+      5,
+      Paint()..color = const Color(0xFF81B64C),
+    );
   }
 
   @override

@@ -73,13 +73,13 @@ List<String> attacksFrom(Map<String, String> b, String sq) {
     [1, 1],
     [1, -1],
     [-1, 1],
-    [-1, -1]
+    [-1, -1],
   ];
   const orth = [
     [1, 0],
     [-1, 0],
     [0, 1],
-    [0, -1]
+    [0, -1],
   ];
   switch (t) {
     case 'p':
@@ -94,7 +94,7 @@ List<String> attacksFrom(Map<String, String> b, String sq) {
         [1, -2],
         [2, -1],
         [-1, -2],
-        [-2, -1]
+        [-2, -1],
       ]) {
         add(d[0], d[1]);
       }
@@ -132,8 +132,18 @@ class PlayedMove {
   final String fenBefore, fenAfter, from, to, san, piece;
   final String? captured, promotion;
   final bool check, mate;
-  PlayedMove(this.fenBefore, this.fenAfter, this.from, this.to, this.san,
-      this.piece, this.captured, this.promotion, this.check, this.mate);
+  PlayedMove(
+    this.fenBefore,
+    this.fenAfter,
+    this.from,
+    this.to,
+    this.san,
+    this.piece,
+    this.captured,
+    this.promotion,
+    this.check,
+    this.mate,
+  );
   String get uci => '$from$to${promotion ?? ''}';
 }
 
@@ -251,8 +261,9 @@ EngineResult parseEngineResponse(Map<String, dynamic> j) {
       .where((s) => RegExp(r'^[a-h][1-8][a-h][1-8][qrbn]?$').hasMatch(s))
       .toList();
   final best = raw.firstWhere(
-      (s) => RegExp(r'^[a-h][1-8][a-h][1-8][qrbn]?$').hasMatch(s),
-      orElse: () => line.isEmpty ? '' : line.first);
+    (s) => RegExp(r'^[a-h][1-8][a-h][1-8][qrbn]?$').hasMatch(s),
+    orElse: () => line.isEmpty ? '' : line.first,
+  );
   final mate = int.tryParse('${j['mate']}');
   final value = double.tryParse('${j['evaluation']}');
   if ((value == null && mate == null) || best.isEmpty)
@@ -265,8 +276,9 @@ EngineResult parseEngineResponse(Map<String, dynamic> j) {
 Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
   // Browsers block stockfish.online (no CORS headers): web and desktop builds
   // use the same-origin proxy, Android asks the engine directly.
-  final base =
-      kIsWeb ? '/api/public/engine' : 'https://stockfish.online/api/s/v2.php';
+  final base = kIsWeb
+      ? '/api/public/engine'
+      : 'https://stockfish.online/api/s/v2.php';
   final r = await http
       .get(Uri.parse('$base?fen=${Uri.encodeComponent(fen)}&depth=$depth'))
       .timeout(const Duration(seconds: 15));
@@ -278,12 +290,14 @@ Future<EngineResult> _evaluateStockfish(String fen, int depth) async {
 /// unreachable or blocks the request. Its scores are already centipawns from
 /// white's point of view.
 Future<EngineResult> _evaluateCloud(String fen) async {
-  final r = await http.get(
-      Uri.parse(
-          'https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3'),
-      headers: const {
-        'Accept': 'application/json'
-      }).timeout(const Duration(seconds: 8));
+  final r = await http
+      .get(
+        Uri.parse(
+          'https://lichess.org/api/cloud-eval?fen=${Uri.encodeComponent(fen)}&multiPv=3',
+        ),
+        headers: const {'Accept': 'application/json'},
+      )
+      .timeout(const Duration(seconds: 8));
   if (r.statusCode != 200) throw const EngineUnavailable();
   return parseCloudEval(jsonDecode(r.body) as Map<String, dynamic>);
 }
@@ -302,8 +316,12 @@ EngineResult parseCloudEval(Map<String, dynamic> j) {
   final cp = double.tryParse('${first['cp']}');
   if (line.isEmpty || (mate == null && cp == null))
     throw const EngineUnavailable();
-  return EngineResult(mate != null ? (mate > 0 ? 100.0 : -100.0) : cp! / 100.0,
-      mate, line.first, line);
+  return EngineResult(
+    mate != null ? (mate > 0 ? 100.0 : -100.0) : cp! / 100.0,
+    mate,
+    line.first,
+    line,
+  );
 }
 
 EngineResult engineFromUci(UciResult r) {
@@ -311,7 +329,11 @@ EngineResult engineFromUci(UciResult r) {
     throw const EngineUnavailable();
   final mate = r.mate;
   return EngineResult(
-      mate != null ? (mate > 0 ? 100.0 : -100.0) : r.cp!, mate, r.best, r.line);
+    mate != null ? (mate > 0 ? 100.0 : -100.0) : r.cp!,
+    mate,
+    r.best,
+    r.line,
+  );
 }
 
 Future<EngineResult> evaluate(String fen, {int depth = 12}) async {
@@ -372,8 +394,10 @@ LichessGamesRequest lichessGamesRequest(String user) {
     throw 'Invalid Lichess username';
   }
   return LichessGamesRequest(
-    Uri.parse('https://lichess.org/api/games/user/${Uri.encodeComponent(u)}'
-        '?max=20&pgnInJson=true&opening=true'),
+    Uri.parse(
+      'https://lichess.org/api/games/user/${Uri.encodeComponent(u)}'
+      '?max=20&pgnInJson=true&opening=true',
+    ),
     const {'Accept': 'application/x-ndjson', 'User-Agent': kLichessAgent},
   );
 }
@@ -385,12 +409,14 @@ Future<String> lichessGamesNdjson(String user) async {
   final req = lichessGamesRequest(user);
   if (kIsWeb) {
     try {
-      final r = await http.get(
-          Uri.parse(
-              '/api/public/lichess-games?user=${Uri.encodeComponent(user.trim())}'),
-          headers: const {
-            'Accept': 'application/x-ndjson'
-          }).timeout(const Duration(seconds: 25));
+      final r = await http
+          .get(
+            Uri.parse(
+              '/api/public/lichess-games?user=${Uri.encodeComponent(user.trim())}',
+            ),
+            headers: const {'Accept': 'application/x-ndjson'},
+          )
+          .timeout(const Duration(seconds: 25));
       if (r.statusCode == 200 && r.body.trim().isNotEmpty) return r.body;
     } catch (_) {
       // fall through to the direct request below
@@ -421,12 +447,18 @@ enum MoveClass {
   inaccuracy('Inaccuracy', '?!', Color(0xFFF7C631)),
   mistake('Mistake', '?', Color(0xFFFFA459)),
   miss('Miss', '✕', Color(0xFFFF7769)),
-  blunder('Blunder', '??', Color(0xFFFA412D));
+  blunder('Blunder', '??', Color(0xFFFA412D)),
+  forced('Only move', '→', Color(0xFF96AF8B));
 
   final String label, symbol;
   final Color color;
   const MoveClass(this.label, this.symbol, this.color);
-  bool get isBad => index >= MoveClass.inaccuracy.index;
+  bool get isBad => const [
+    MoveClass.inaccuracy,
+    MoveClass.mistake,
+    MoveClass.miss,
+    MoveClass.blunder,
+  ].contains(this);
 }
 
 /// Only Great and Brilliant trigger the pill-to-circle move animation.
@@ -439,7 +471,7 @@ bool shouldShowBest(MoveClass? c) =>
     c != MoveClass.best &&
     c != MoveClass.brilliant &&
     c != MoveClass.great &&
-    c != MoveClass.excellent &&
+    c != MoveClass.forced &&
     c != MoveClass.book;
 
 String moveBadgeAsset(MoveClass grade) => 'assets/badges/${grade.name}.png';
@@ -450,17 +482,25 @@ double moveLoss(PlayedMove m, EngineResult before, EngineResult after) {
 }
 
 MoveClass classify(
-    PlayedMove m, EngineResult before, EngineResult after, int ply,
-    {double prevOpponentLoss = 0}) {
+  PlayedMove m,
+  EngineResult before,
+  EngineResult after,
+  int ply, {
+  double prevOpponentLoss = 0,
+}) {
   final loss = moveLoss(m, before, after);
   final w = whiteToMove(m.fenBefore);
   final isBest = before.best.length >= 4 && m.uci == before.best;
+  if (ch.Chess.fromFEN(m.fenBefore).moves().length == 1) {
+    return MoveClass.forced;
+  }
   // Book is assigned only by a verified opening sequence, never by move number.
   if (isBest) {
     final b = parseBoard(m.fenAfter);
     final moved = pieceValue[m.piece] ?? 0;
     final took = pieceValue[m.captured ?? ''] ?? 0;
-    final sacrifice = moved >= 3 &&
+    final sacrifice =
+        moved >= 3 &&
         moved > took + 1 &&
         isAttackedBy(b, m.to, w ? 'b' : 'w') &&
         !isAttackedBy(b, m.to, w ? 'w' : 'b');
@@ -469,11 +509,12 @@ MoveClass classify(
     return MoveClass.best;
   }
   if (prevOpponentLoss >= 10 && loss >= 8) return MoveClass.miss;
-  final pawnLoss = max(0.0, (before.cp - after.cp) * (w ? 1 : -1));
-  if (loss < 1 && pawnLoss <= 0.10) return MoveClass.excellent;
-  if (loss < 3 && pawnLoss <= 0.30) return MoveClass.good;
-  if (loss < 8 && pawnLoss <= 1.00) return MoveClass.inaccuracy;
-  if (loss < 15 && pawnLoss <= 2.00) return MoveClass.mistake;
+  // A raw pawn swing in an already won/lost position is not necessarily a
+  // blunder. Grade the change in practical winning chances consistently.
+  if (loss < 1) return MoveClass.excellent;
+  if (loss < 3) return MoveClass.good;
+  if (loss < 8) return MoveClass.inaccuracy;
+  if (loss < 18) return MoveClass.mistake;
   return MoveClass.blunder;
 }
 
@@ -482,15 +523,56 @@ class MoveBadge extends StatelessWidget {
   final double size;
   const MoveBadge(this.grade, {super.key, this.size = 24});
   @override
-  Widget build(BuildContext context) => Image.asset(moveBadgeAsset(grade),
-      width: size, height: size, filterQuality: FilterQuality.high);
+  Widget build(BuildContext context) => shouldCelebrateMove(grade)
+      ? SizedBox(
+          width: size,
+          height: size,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: grade.color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              Image.asset(
+                'assets/badges/${grade.name}_glyph.png',
+                width: size,
+                height: size,
+                filterQuality: FilterQuality.high,
+              ),
+            ],
+          ),
+        )
+      : Image.asset(
+          moveBadgeAsset(grade),
+          width: size,
+          height: size,
+          filterQuality: FilterQuality.high,
+        );
 }
 
-PlayedMove reverseMove(PlayedMove m) => PlayedMove(m.fenAfter, m.fenBefore,
-    m.to, m.from, m.san, m.piece, null, null, false, false);
+PlayedMove reverseMove(PlayedMove m) => PlayedMove(
+  m.fenAfter,
+  m.fenBefore,
+  m.to,
+  m.from,
+  m.san,
+  m.piece,
+  null,
+  null,
+  false,
+  false,
+);
 
 PlayedMove? boardTransition(
-    String beforeFen, String afterFen, PlayedMove? previous, PlayedMove? next) {
+  String beforeFen,
+  String afterFen,
+  PlayedMove? previous,
+  PlayedMove? next,
+) {
   if (previous != null &&
       previous.fenAfter == beforeFen &&
       previous.fenBefore == afterFen) {
@@ -503,6 +585,21 @@ PlayedMove? boardTransition(
 
 // Short, established opening lines; unrecognised early moves are not labelled book.
 const openingLines = [
+  'e2e4 e7e5 f1c4 g8f6 d2d3 b8c6 g1f3',
+  'e2e4 e7e5 f1c4 b8c6 d2d3 g8f6',
+  'e2e4 e7e5 g1f3 g8f6 f3e5 d7d6 e5f3 f6e4',
+  'e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4',
+  'e2e4 e7e5 g1f3 d7d6 d2d4',
+  'e2e4 c7c5 b1c3 b8c6 g2g3',
+  'e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4',
+  'e2e4 d7d5 e4d5 d8d5 b1c3',
+  'e2e4 g8f6 e4e5 f6d5 d2d4',
+  'e2e4 d7d6 d2d4 g8f6 b1c3 g7g6',
+  'd2d4 d7d5 g1f3 g8f6 c1f4',
+  'd2d4 d7d5 c2c4 c7c6 g1f3 g8f6',
+  'd2d4 g8f6 c2c4 e7e6 b1c3 f8b4',
+  'c2c4 e7e5 b1c3 g8f6 g1f3',
+  'g1f3 d7d5 d2d4 g8f6',
   'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6',
   'e2e4 e7e5 g1f3 b8c6 f1c4 g8f6',
   'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6',
@@ -514,8 +611,9 @@ const openingLines = [
 bool isBookSequence(List<PlayedMove> moves) {
   if (moves.isEmpty || moves.first.fenBefore != startFen) return false;
   final sequence = moves.map((m) => m.uci).join(' ');
-  return openingLines
-      .any((line) => line == sequence || line.startsWith('$sequence '));
+  return openingLines.any(
+    (line) => line == sequence || line.startsWith('$sequence '),
+  );
 }
 
 /// Only concrete forks and absolute pins, not routine attacks or centre control.
@@ -595,7 +693,7 @@ String describeIdea(PlayedMove m) {
     'b': 'bishop',
     'r': 'rook',
     'q': 'queen',
-    'k': 'king'
+    'k': 'king',
   };
   final parts = <String>[];
   if (m.mate) return 'It delivers checkmate.';
@@ -606,33 +704,88 @@ String describeIdea(PlayedMove m) {
       .map((s) => names[b[s]![1]])
       .toSet();
   if (targets.isNotEmpty) parts.add('attacks the ${targets.join(' and ')}');
-  final center = attacksFrom(b, m.to)
-      .where((s) => ['d4', 'e4', 'd5', 'e5'].contains(s))
-      .toList();
+  final center = attacksFrom(
+    b,
+    m.to,
+  ).where((s) => ['d4', 'e4', 'd5', 'e5'].contains(s)).toList();
   if (center.isNotEmpty || ['d4', 'e4', 'd5', 'e5'].contains(m.to))
     parts.add('fights for the centre');
-  final defended = attacksFrom(b, m.to)
-      .where((s) => b[s] != null && b[s]![0] == me && b[s]![1] != 'k')
-      .toList();
+  final defended = attacksFrom(
+    b,
+    m.to,
+  ).where((s) => b[s] != null && b[s]![0] == me && b[s]![1] != 'k').toList();
   if (defended.isNotEmpty)
     parts.add(
-        'defends the ${names[b[defended.first]![1]]} on ${defended.first}');
+      'defends the ${names[b[defended.first]![1]]} on ${defended.first}',
+    );
   if (parts.isEmpty) return 'It improves the ${names[m.piece]}.';
   return 'It ${parts.join(', ')}.';
 }
 
 String coachLine(MoveClass c, String san) => switch (c) {
-      MoveClass.brilliant => '$san is brilliant! A real sacrifice that works.',
-      MoveClass.great => '$san is a great move — the only way to punish that.',
-      MoveClass.best => '$san is the best move.',
-      MoveClass.excellent => '$san is excellent.',
-      MoveClass.good => '$san is a good move.',
-      MoveClass.book => '$san is a book move.',
-      MoveClass.inaccuracy => '$san is an inaccuracy.',
-      MoveClass.mistake => '$san is a mistake.',
-      MoveClass.miss => '$san misses a chance to punish your opponent.',
-      MoveClass.blunder => '$san is a blunder.',
-    };
+  MoveClass.brilliant => '$san is brilliant! A real sacrifice that works.',
+  MoveClass.great => '$san is a great move — the only way to punish that.',
+  MoveClass.best => '$san is the best move.',
+  MoveClass.excellent => '$san is excellent.',
+  MoveClass.good => '$san is a good move.',
+  MoveClass.book => '$san is a book move.',
+  MoveClass.inaccuracy => '$san is an inaccuracy.',
+  MoveClass.mistake => '$san is a mistake.',
+  MoveClass.miss => '$san misses a chance to punish your opponent.',
+  MoveClass.blunder => '$san is a blunder.',
+  MoveClass.forced => '$san is the only legal move.',
+};
+
+/// Replay the actual best response to the played position. For a bad move,
+/// never describe the mover's routine attacking idea as a justification.
+String explainConsequence(
+  PlayedMove played,
+  MoveClass grade,
+  EngineResult after,
+) {
+  final mover = whiteToMove(played.fenBefore) ? 'w' : 'b';
+  var fen = played.fenAfter;
+  final moves = <PlayedMove>[];
+  var materialLoss = 0;
+  for (final uci in after.line.take(8)) {
+    final move = applyUci(fen, uci);
+    if (move == null) break;
+    moves.add(move);
+    final ourTurn = (whiteToMove(fen) ? 'w' : 'b') == mover;
+    materialLoss += (pieceValue[move.captured] ?? 0) * (ourTurn ? -1 : 1);
+    if (move.promotion != null) {
+      materialLoss +=
+          ((pieceValue[move.promotion] ?? 1) - 1) * (ourTurn ? -1 : 1);
+    }
+    fen = move.fenAfter;
+  }
+  final sans = moves.map((m) => m.san).toList();
+  final sequence = numberedLine(played.fenAfter, sans);
+  if (!grade.isBad) {
+    return '${describeIdea(played)}${sequence.isEmpty ? '' : ' Follow-up: $sequence.'}';
+  }
+  if (moves.isEmpty)
+    return 'The refutation is unavailable; retry analysis to see the moves.';
+  final reply = moves.first;
+  String reason;
+  if (moves.any(
+    (m) => m.mate && (whiteToMove(m.fenBefore) ? 'w' : 'b') != mover,
+  )) {
+    reason = 'It allows your opponent to force checkmate.';
+  } else if (materialLoss > 0) {
+    reason =
+        'After ${reply.san}, your opponent wins material (${materialLoss == 1 ? 'a pawn' : '$materialLoss points net'} in this line).';
+  } else if (reply.check) {
+    reason =
+        '${reply.san} gives your opponent a forcing check, taking away your planned follow-up.';
+  } else {
+    final threats = tacticalLines(reply);
+    reason = threats.isNotEmpty
+        ? '${reply.san} creates a ${threats.every((t) => t.$1 == reply.to) ? 'fork' : 'pin'} against your pieces.'
+        : 'It allows ${reply.san}; the stronger reply is shown below, rather than assuming your opponent cooperates.';
+  }
+  return '$reason Line: $sequence.';
+}
 
 // ---------- Sounds (chess.com default sound pack) ----------
 class Sfx {
@@ -642,8 +795,11 @@ class Sfx {
     try {
       final p = _players[_i++ % _players.length];
       await p.stop();
-      await p.play(UrlSource(
-          'https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/$name.mp3'));
+      await p.play(
+        UrlSource(
+          'https://images.chesscomfiles.com/chess-themes/sounds/_MP3_/default/$name.mp3',
+        ),
+      );
     } catch (_) {}
   }
 
