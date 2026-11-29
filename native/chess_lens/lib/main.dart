@@ -260,9 +260,12 @@ class _GamesPageState extends State<GamesPage> {
         final a = await http.get(Uri.parse('https://api.chess.com/pub/player/${u.toLowerCase()}/games/archives'));
         if (a.statusCode != 200) throw 'Player not found on Chess.com';
         final archives = (jsonDecode(a.body)['archives'] as List).cast<String>();
-        for (final url in archives.reversed.take(2)) {
+        for (final url in archives.reversed.take(3)) {
+          // A month chess.com cannot serve is skipped, not fatal.
           final r = await http.get(Uri.parse(url));
-          for (final g in (jsonDecode(r.body)['games'] as List).reversed) {
+          final monthGames = r.statusCode == 200 ? jsonDecode(r.body)['games'] : null;
+          if (monthGames is! List) continue;
+          for (final g in monthGames.reversed) {
             final pgn = g['pgn'] as String? ?? '';
             if (pgn.isEmpty || g['rules'] != 'chess') continue;
             list.add(GameInfo(g['white']['username'], g['black']['username'], pgnTag(pgn, 'Result'), pgn, 'chess.com',

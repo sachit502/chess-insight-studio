@@ -6,6 +6,8 @@ plugins {
 }
 
 android {
+    // Stockfish ships as jniLibs/arm64-v8a/libstockfish.so and must be extracted to run.
+    packaging { jniLibs { useLegacyPackaging = true } }
     namespace = "com.chesslens.chess_lens"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion

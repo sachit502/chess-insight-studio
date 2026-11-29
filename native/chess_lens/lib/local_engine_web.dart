@@ -18,7 +18,7 @@ class _WorkerChannel implements UciChannel {
   _WorkerChannel() {
     _w.onmessage = ((_Msg e) {
       final d = e.data;
-      if (d != null && d.isA<JSString>()) _out.add((d as JSString).toDart); else print('uci msg type ${d.runtimeType}');
+      if (d != null && d.isA<JSString>()) _out.add((d as JSString).toDart);
     }).toJS;
     _w.onerror = ((JSAny _) => failed = true).toJS;
     send('uci');

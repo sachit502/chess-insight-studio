@@ -77,7 +77,11 @@ class _AnalysisPageState extends State<AnalysisPage> {
   Future<bool> _ensure(Node node) {
     if (node.eval != null) return Future.value(true);
     return requests[node] ??=
-        _loadNode(node).whenComplete(() => requests.remove(node));
+        // Block body: returning the removed future would make whenComplete
+        // wait on itself and stall the analysis forever.
+        _loadNode(node).whenComplete(() {
+          requests.remove(node);
+        });
   }
 
   Future<bool> _loadNode(Node node) async {

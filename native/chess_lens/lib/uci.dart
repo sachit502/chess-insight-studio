@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 
 /// One finished UCI search, scores from White's point of view in pawns.
 typedef UciResult = ({double? cp, int? mate, String best, List<String> line});
@@ -64,12 +63,10 @@ class UciPool {
         final r = parser.feed(l);
         if (r != null && !done.isCompleted) done.complete(r);
       });
-      debugPrint('uci start $i $fen');
       ch.send('position fen $fen');
       ch.send('go depth $depth');
       try {
         await done.future.timeout(timeout);
-        debugPrint('uci done $i');
       } catch (e) {
         ch.send('stop');
         if (!done.isCompleted) done.completeError(e);

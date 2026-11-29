@@ -1,4 +1,5 @@
 set -e
+export PATH=/dev-server/.tools/flutter/bin:$PATH GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="*"
 export ANDROID_HOME=/dev-server/.android-sdk ANDROID_SDK_ROOT=/dev-server/.android-sdk
 export JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java))))
 if [ ! -d $ANDROID_HOME/cmdline-tools/latest ]; then
@@ -11,8 +12,12 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;an
 cd /dev-server/native/chess_lens
 flutter config --android-sdk $ANDROID_HOME >/dev/null
 flutter create --platforms=android,windows,web --org com.chesslens --project-name chess_lens . >/dev/null
-rm -rf test
 grep -q 'permission.INTERNET' android/app/src/main/AndroidManifest.xml || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-echo "== web"; flutter build web --release
-echo "== apk"; flutter build apk --release
+SF=android/app/src/main/jniLibs/arm64-v8a/libstockfish.so
+if [ ! -f $SF ]; then
+  mkdir -p $(dirname $SF) && curl -sSL https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz | tar -xzO --wildcards '*/stockfish-android-arm64-universal' > $SF && chmod +x $SF
+fi
+echo "== web"; flutter build web --release --base-href /chess/ --no-web-resources-cdn
+echo "== apk"; flutter build apk --release --target-platform android-arm64
+rm -rf /dev-server/public/chess && cp -r build/web /dev-server/public/chess
 echo DONE
