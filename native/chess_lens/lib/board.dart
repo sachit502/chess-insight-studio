@@ -676,6 +676,19 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                 ),
               ),
             ),
+            // The official badge settles over the travelled glyph so the resting
+            // icon is exactly the supplied artwork.
+            Positioned(
+              left: target.dx - d / 2,
+              top: target.dy - d / 2,
+              width: d,
+              height: d,
+              child: Opacity(
+                opacity: ((k - 0.78) / 0.22).clamp(0.0, 1.0),
+                child: Image.asset(f.asset,
+                    width: d, height: d, filterQuality: FilterQuality.high),
+              ),
+            ),
           ],
         ),
       ),

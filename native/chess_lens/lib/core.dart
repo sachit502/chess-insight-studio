@@ -517,35 +517,12 @@ class MoveBadge extends StatelessWidget {
   final double size;
   const MoveBadge(this.grade, {super.key, this.size = 24});
   @override
-  Widget build(BuildContext context) => shouldCelebrateMove(grade)
-      ? SizedBox(
-          width: size,
-          height: size,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: grade.color,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-              Image.asset(
-                'assets/badges/${grade.name}_glyph.png',
-                width: size,
-                height: size,
-                filterQuality: FilterQuality.high,
-              ),
-            ],
-          ),
-        )
-      : Image.asset(
-          moveBadgeAsset(grade),
-          width: size,
-          height: size,
-          filterQuality: FilterQuality.high,
-        );
+  Widget build(BuildContext context) => Image.asset(
+        moveBadgeAsset(grade),
+        width: size,
+        height: size,
+        filterQuality: FilterQuality.high,
+      );
 }
 
 PlayedMove reverseMove(PlayedMove m) => PlayedMove(
