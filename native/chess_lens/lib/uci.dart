@@ -15,7 +15,9 @@ class UciParser {
   /// Returns the result once `bestmove` arrives, otherwise null.
   UciResult? feed(String raw) {
     final l = raw.trim();
-    if (l.startsWith('info') && l.contains(' score ') && !l.contains(' multipv 2')) {
+    if (l.startsWith('info') &&
+        l.contains(' score ') &&
+        !l.contains(' multipv 2')) {
       final t = l.split(RegExp(r'\s+'));
       final i = t.indexOf('score');
       if (i >= 0 && i + 2 < t.length) {
@@ -34,7 +36,12 @@ class UciParser {
     } else if (l.startsWith('bestmove')) {
       final t = l.split(RegExp(r'\s+'));
       final best = t.length > 1 && t[1] != '(none)' ? t[1] : '';
-      return (cp: cp, mate: mate, best: best, line: line.isEmpty && best.isNotEmpty ? [best] : line);
+      return (
+        cp: cp,
+        mate: mate,
+        best: best,
+        line: line.isEmpty && best.isNotEmpty ? [best] : line
+      );
     }
     return null;
   }
@@ -48,33 +55,54 @@ abstract class UciChannel {
 
 /// Runs one search at a time per engine, spreading positions over a pool.
 class UciPool {
-  UciPool(this.channels) : _busy = List.filled(channels.length, Future.value());
+  UciPool(this.channels)
+      : _busy = List.filled(channels.length, Future.value()),
+        _failed = List.filled(channels.length, false);
   final List<UciChannel> channels;
   final List<Future<void>> _busy;
+  final List<bool> _failed;
   var _next = 0;
 
-  Future<UciResult> search(String fen, int depth, {Duration timeout = const Duration(seconds: 25)}) {
+  Future<UciResult> search(String fen, int depth,
+      {Duration timeout = const Duration(seconds: 25)}) {
     final i = _next++ % channels.length;
-    final done = Completer<UciResult>();
-    final run = _busy[i].then((_) async {
-      final ch = channels[i];
+    final task = _busy[i].then<UciResult>((_) async {
+      if (_failed[i]) throw StateError('Engine unavailable');
+      final channel = channels[i];
+      final parsed = Completer<UciResult>();
       final parser = UciParser(fen.split(' ')[1] == 'w');
-      final sub = ch.lines.listen((l) {
-        final r = parser.feed(l);
-        if (r != null && !done.isCompleted) done.complete(r);
+      final sub = channel.lines.listen((l) {
+        final result = parser.feed(l);
+        if (result != null && !parsed.isCompleted) parsed.complete(result);
+      }, onError: (Object error) {
+        if (!parsed.isCompleted) parsed.completeError(error);
+      }, onDone: () {
+        if (!parsed.isCompleted)
+          parsed.completeError(StateError('Engine stopped'));
       });
-      ch.send('position fen $fen');
-      ch.send('go depth $depth');
+      // Attach the timeout before sending: synchronous send failures must not
+      // strand callers, and stream errors always have a listener.
+      final response = parsed.future.timeout(timeout);
       try {
-        await done.future.timeout(timeout);
-      } catch (e) {
-        ch.send('stop');
-        if (!done.isCompleted) done.completeError(e);
+        channel.send('position fen $fen');
+        channel.send('go depth $depth');
+        return await response;
+      } catch (error) {
+        if (!parsed.isCompleted) parsed.completeError(error);
+        _failed[i] = true;
+        try {
+          channel.send('stop');
+        } catch (_) {}
+        // Consume the response if send itself threw before awaiting it.
+        try {
+          await response;
+        } catch (_) {}
+        rethrow;
       } finally {
         await sub.cancel();
       }
     });
-    _busy[i] = run.catchError((_) {});
-    return done.future;
+    _busy[i] = task.then<void>((_) {}, onError: (Object _) {});
+    return task;
   }
 }

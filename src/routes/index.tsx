@@ -3,10 +3,10 @@ import { createFileRoute } from "@tanstack/react-router";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "ChessLens — Game Review & Puzzles" },
-      { name: "description", content: "Review chess games with Stockfish evaluations, move classifications, tactical ideas, and puzzles in ChessLens." },
-      { property: "og:title", content: "ChessLens — Game Review & Puzzles" },
-      { property: "og:description", content: "Chess game analysis, move-by-move review, and puzzle training." },
+      { title: "ChessLens — Play, Review & Puzzles" },
+      { name: "description", content: "Play computer opponents, save your games and PGNs, and review every move with Stockfish in ChessLens." },
+      { property: "og:title", content: "ChessLens — Play, Review & Puzzles" },
+      { property: "og:description", content: "Computer opponents, saved games, chess analysis and puzzle training." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

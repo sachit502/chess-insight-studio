@@ -20,7 +20,10 @@ class _WorkerChannel implements UciChannel {
       final d = e.data;
       if (d != null && d.isA<JSString>()) _out.add((d as JSString).toDart);
     }).toJS;
-    _w.onerror = ((JSAny _) => failed = true).toJS;
+    _w.onerror = ((JSAny _) {
+      failed = true;
+      if (_out.hasListener) _out.addError(StateError('Engine worker failed'));
+    }).toJS;
     send('uci');
     send('setoption name Hash value 32');
     send('isready');
@@ -29,7 +32,10 @@ class _WorkerChannel implements UciChannel {
   final _out = StreamController<String>.broadcast();
   bool failed = false;
   @override
-  void send(String cmd) => _w.postMessage(cmd.toJS);
+  void send(String cmd) {
+    if (failed) throw StateError('Engine worker failed');
+    _w.postMessage(cmd.toJS);
+  }
   @override
   Stream<String> get lines => _out.stream;
 }
@@ -37,11 +43,11 @@ class _WorkerChannel implements UciChannel {
 UciPool? _pool;
 bool _broken = false;
 
-/// Stockfish compiled to WebAssembly, three single-threaded workers.
+/// Stockfish compiled to WebAssembly, two single-threaded workers.
 UciPool? localEngine() {
   if (_broken) return null;
   try {
-    return _pool ??= UciPool(List.generate(3, (_) => _WorkerChannel()));
+    return _pool ??= UciPool(List.generate(2, (_) => _WorkerChannel()));
   } catch (_) {
     _broken = true;
     return null;

@@ -9,12 +9,17 @@ import 'package:window_manager/window_manager.dart';
 import 'analysis.dart';
 import 'core.dart';
 import 'puzzles.dart';
+import 'library.dart';
+import 'play.dart';
+
+final appNavigator = GlobalKey<NavigatorState>();
 
 bool get isDesktop =>
     !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (_) => const RecoveryView();
   if (isDesktop) {
     await windowManager.ensureInitialized();
     await windowManager.waitUntilReadyToShow(
@@ -49,6 +54,7 @@ class ChessLensApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'ChessLens',
+        navigatorKey: appNavigator,
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           brightness: Brightness.dark,
@@ -61,9 +67,36 @@ class ChessLensApp extends StatelessWidget {
           }),
         ),
         builder: (context, child) => isDesktop || kIsWeb
-            ? Column(children: [const TitleBar(), Expanded(child: child!)])
-            : child!,
+            ? Column(children: [
+                const TitleBar(),
+                Expanded(child: child ?? const SizedBox.shrink())
+              ])
+            : child ?? const SizedBox.shrink(),
         home: const Home(),
+      );
+}
+
+/// A recoverable view instead of Flutter's blank grey release error screen.
+class RecoveryView extends StatelessWidget {
+  const RecoveryView({super.key});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: kBg,
+        child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.refresh, size: 40, color: kGreen),
+          const SizedBox(height: 12),
+          const Text('This view could not open.',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          FilledButton(
+              onPressed: () {
+                appNavigator.currentState?.pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const Home()),
+                    (_) => false);
+              },
+              child: const Text('Return to saved games')),
+        ])),
       );
 }
 
@@ -102,11 +135,12 @@ class _TitleBarState extends State<TitleBar> with WindowListener {
               child: (isDesktop
                   ? (Widget c) => DragToMoveArea(child: c)
                   : (Widget c) => c)(
-                Row(children: const [
-                  SizedBox(width: 12),
-                  Icon(Icons.blur_circular, size: 18, color: kGreen),
-                  SizedBox(width: 8),
-                  Text('ChessLens',
+                Row(children: [
+                  const SizedBox(width: 12),
+                  Image.asset('assets/brands/chesslens.png',
+                      width: 22, height: 22),
+                  const SizedBox(width: 8),
+                  const Text('ChessLens',
                       style:
                           TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                 ]),
@@ -145,13 +179,11 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   int tab = 0;
+  final pages = const [GamesPage(), PlayPage(), PuzzlePage()];
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width > 800;
-    final pages = [const GamesPage(), const PuzzlePage()];
-    final body = AnimatedSwitcher(
-        duration: const Duration(milliseconds: 250),
-        child: KeyedSubtree(key: ValueKey(tab), child: pages[tab]));
+    final body = IndexedStack(index: tab, children: pages);
     if (wide) {
       return Scaffold(
         body: Row(children: [
@@ -165,6 +197,10 @@ class _HomeState extends State<Home> {
                   icon: Icon(Icons.analytics_outlined),
                   selectedIcon: Icon(Icons.analytics),
                   label: Text('Review')),
+              NavigationRailDestination(
+                  icon: Icon(Icons.smart_toy_outlined),
+                  selectedIcon: Icon(Icons.smart_toy),
+                  label: Text('Play')),
               NavigationRailDestination(
                   icon: Icon(Icons.extension_outlined),
                   selectedIcon: Icon(Icons.extension),
@@ -183,6 +219,7 @@ class _HomeState extends State<Home> {
         onDestinationSelected: (i) => setState(() => tab = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.analytics), label: 'Review'),
+          NavigationDestination(icon: Icon(Icons.smart_toy), label: 'Play'),
           NavigationDestination(icon: Icon(Icons.extension), label: 'Train'),
         ],
       ),
@@ -234,12 +271,28 @@ class _GamesPageState extends State<GamesPage> {
   Account? active;
   List<GameInfo> games = [];
   bool loading = false;
+  bool restored = false;
+  bool showSaved = true;
+  List<SavedGame> savedGames = [];
   String? error;
 
   @override
   void initState() {
     super.initState();
     _restore();
+    GameLibrary.changes.addListener(_reloadLibrary);
+  }
+
+  @override
+  void dispose() {
+    GameLibrary.changes.removeListener(_reloadLibrary);
+    ctl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _reloadLibrary() async {
+    final saved = await GameLibrary.load();
+    if (mounted) setState(() => savedGames = saved);
   }
 
   Future<void> _restore() async {
@@ -249,7 +302,13 @@ class _GamesPageState extends State<GamesPage> {
         .whereType<Account>()
         .toList();
     final last = Account.parse(p.getString('active') ?? '');
-    setState(() => accounts = saved);
+    final library = await GameLibrary.load();
+    if (!mounted) return;
+    setState(() {
+      accounts = saved;
+      savedGames = library;
+      restored = true;
+    });
     final start =
         saved.where((a) => a.key == last?.key).firstOrNull ?? saved.firstOrNull;
     if (start != null) load(start);
@@ -258,21 +317,31 @@ class _GamesPageState extends State<GamesPage> {
   Future<void> _persist() async {
     final p = await SharedPreferences.getInstance();
     await p.setStringList('accounts', accounts.map((a) => a.key).toList());
-    if (active != null) await p.setString('active', active!.key);
+    final current = active;
+    if (current != null) {
+      await p.setString('active', current.key);
+    } else {
+      await p.remove('active');
+    }
   }
 
   Future<void> addAccount() async {
+    if (!restored || loading) return;
     final u = ctl.text.trim();
-    if (u.isEmpty) return;
+    if (!RegExp(r'^[A-Za-z0-9_.-]{1,30}$').hasMatch(u)) {
+      setState(() => error = 'Enter a valid username.');
+      return;
+    }
     final acc = Account(site, u);
-    final ok = await load(acc);
-    if (!ok) return;
     setState(() {
       accounts.removeWhere((a) => a.key.toLowerCase() == acc.key.toLowerCase());
       accounts.insert(0, acc);
+      active = acc;
+      showSaved = false;
       ctl.clear();
     });
-    _persist();
+    await _persist();
+    if (mounted) await load(acc);
   }
 
   void removeAccount(Account a) {
@@ -287,6 +356,7 @@ class _GamesPageState extends State<GamesPage> {
   }
 
   Future<bool> load(Account acc) async {
+    if (!mounted) return false;
     setState(() {
       loading = true;
       error = null;
@@ -296,14 +366,18 @@ class _GamesPageState extends State<GamesPage> {
       final list = <GameInfo>[];
       final u = acc.user;
       if (acc.site == 'chess.com') {
-        final a = await http.get(Uri.parse(
-            'https://api.chess.com/pub/player/${u.toLowerCase()}/games/archives'));
+        final a = await http
+            .get(Uri.parse(
+                'https://api.chess.com/pub/player/${u.toLowerCase()}/games/archives'))
+            .timeout(const Duration(seconds: 15));
         if (a.statusCode != 200) throw 'Player not found on Chess.com';
         final archives =
             (jsonDecode(a.body)['archives'] as List).cast<String>();
         for (final url in archives.reversed.take(3)) {
           // A month chess.com cannot serve is skipped, not fatal.
-          final r = await http.get(Uri.parse(url));
+          final r = await http
+              .get(Uri.parse(url))
+              .timeout(const Duration(seconds: 15));
           final monthGames =
               r.statusCode == 200 ? jsonDecode(r.body)['games'] : null;
           if (monthGames is! List) continue;
@@ -342,10 +416,11 @@ class _GamesPageState extends State<GamesPage> {
       _persist();
       return true;
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted && active?.key == acc.key)
+        setState(() => error = e.toString());
       return false;
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && active?.key == acc.key) setState(() => loading = false);
     }
   }
 
@@ -425,6 +500,10 @@ class _GamesPageState extends State<GamesPage> {
       ),
     );
     if (game != null && mounted) {
+      await GameLibrary.save(SavedGame(
+          newGameId(), 'pgn', game, DateTime.now().millisecondsSinceEpoch));
+      if (!mounted) return;
+      setState(() => showSaved = true);
       final me = active?.user.toLowerCase();
       Navigator.push(
           context,
@@ -448,7 +527,12 @@ class _GamesPageState extends State<GamesPage> {
         avatar: SiteLogo(a.site, size: 18),
         label:
             Text(a.user, style: const TextStyle(fontWeight: FontWeight.w700)),
-        onPressed: () => load(a),
+        onPressed: loading || !restored
+            ? null
+            : () {
+                setState(() => showSaved = false);
+                load(a);
+              },
         onDeleted: () => removeAccount(a),
         deleteIconColor: Colors.white38,
       ),
@@ -485,6 +569,7 @@ class _GamesPageState extends State<GamesPage> {
         flex: wide ? 1 : 0,
         child: TextField(
           controller: ctl,
+          enabled: restored && !loading,
           onSubmitted: (_) => addAccount(),
           decoration: InputDecoration(
             hintText: 'Username',
@@ -500,7 +585,7 @@ class _GamesPageState extends State<GamesPage> {
       ),
       const SizedBox(width: 10, height: 10),
       FilledButton.icon(
-        onPressed: loading ? null : addAccount,
+        onPressed: loading || !restored ? null : addAccount,
         icon: const Icon(Icons.add),
         label: const Text('Add account'),
       ),
@@ -509,6 +594,8 @@ class _GamesPageState extends State<GamesPage> {
       padding: EdgeInsets.all(wide ? 24 : 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
+          Image.asset('assets/brands/chesslens.png', width: 40, height: 40),
+          const SizedBox(width: 10),
           const Expanded(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -556,7 +643,22 @@ class _GamesPageState extends State<GamesPage> {
           ]),
         ),
         const SizedBox(height: 18),
-        if (active != null)
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(
+                value: true,
+                icon: Icon(Icons.folder),
+                label: Text('Saved games')),
+            ButtonSegment(
+                value: false,
+                icon: Icon(Icons.public),
+                label: Text('Account games')),
+          ],
+          selected: {showSaved},
+          onSelectionChanged: (v) => setState(() => showSaved = v.first),
+        ),
+        const SizedBox(height: 10),
+        if (active != null && !showSaved)
           Row(children: [
             Expanded(
               child: Text('Recent games · ${active!.user}',
@@ -581,24 +683,71 @@ class _GamesPageState extends State<GamesPage> {
               child: Text(error!,
                   style: const TextStyle(color: Colors.redAccent))),
         Expanded(
-          child: active == null && accounts.isEmpty
-              ? const Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.person_add_alt_1,
-                        size: 54, color: Colors.white24),
-                    SizedBox(height: 10),
-                    Text(
-                        'Add your Chess.com or Lichess account once —\nyour newest games load every time you open the app.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white54)),
-                  ]),
-                )
-              : ListView.builder(
-                  itemCount: games.length,
-                  itemBuilder: (context, i) => _gameCard(games[i], me, i),
-                ),
+          child: showSaved
+              ? (savedGames.isEmpty
+                  ? const Center(
+                      child: Text('No saved games yet',
+                          style: TextStyle(color: Colors.white54)))
+                  : ListView.builder(
+                      itemCount: savedGames.length,
+                      itemBuilder: (context, i) => _savedCard(savedGames[i])))
+              : active == null && accounts.isEmpty
+                  ? const Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.person_add_alt_1,
+                            size: 54, color: Colors.white24),
+                        SizedBox(height: 10),
+                        Text(
+                            'Add your Chess.com or Lichess account once —\nyour newest games load every time you open the app.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white54)),
+                      ]),
+                    )
+                  : ListView.builder(
+                      itemCount: games.length,
+                      itemBuilder: (context, i) => _gameCard(games[i], me, i),
+                    ),
         ),
       ]),
+    );
+  }
+
+  Widget _savedCard(SavedGame saved) {
+    final g = saved.game;
+    final unfinished = saved.kind == 'bot' && g.result == '*';
+    void review() => Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => AnalysisPage(game: g, flipped: g.black == 'You')));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: kPanel,
+        borderRadius: BorderRadius.circular(8),
+        child: ListTile(
+          leading: Icon(
+              saved.kind == 'bot' ? Icons.smart_toy : Icons.description,
+              color: kGreen),
+          title: Text('${g.white} vs ${g.black}',
+              style: const TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: Text(
+              '${saved.kind == 'bot' ? 'Bot game' : 'Imported PGN'} · ${g.result}'),
+          onTap: review,
+          trailing: Wrap(spacing: 4, children: [
+            if (unfinished)
+              TextButton(
+                  onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => Scaffold(
+                              appBar:
+                                  AppBar(title: const Text('Continue game')),
+                              body: PlayPage(saved: saved)))),
+                  child: const Text('Resume')),
+            FilledButton(onPressed: review, child: const Text('Analyze')),
+          ]),
+        ),
+      ),
     );
   }
 

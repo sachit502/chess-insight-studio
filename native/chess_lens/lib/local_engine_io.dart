@@ -5,10 +5,12 @@ import 'uci.dart';
 
 class _ProcessChannel implements UciChannel {
   _ProcessChannel(this._p) {
-    _p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(_out.add);
+    _p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(_out.add, onError: (Object error) {
+      if (_out.hasListener) _out.addError(error);
+    });
     send('uci');
-    send('setoption name Threads value ${Platform.numberOfProcessors.clamp(1, 4)}');
-    send('setoption name Hash value 64');
+    send('setoption name Threads value ${Platform.numberOfProcessors.clamp(1, 2)}');
+    send('setoption name Hash value 32');
     send('isready');
   }
   final Process _p;

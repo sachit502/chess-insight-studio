@@ -4,6 +4,7 @@ import 'analysis.dart';
 import 'board.dart';
 import 'core.dart';
 import 'library.dart';
+import 'package:chess/chess.dart' as ch;
 import 'puzzles.dart' show advancePuzzleHint;
 
 class Bot {
@@ -32,7 +33,9 @@ const kBots = [
 String chooseBotMove(String fen, Bot bot, String? best, Random rng) {
   final moves = legalUcis(fen);
   if (moves.isEmpty) return '';
-  if (best != null && best.length >= 4 && rng.nextDouble() >= bot.slipChance) {
+  if (best != null &&
+      moves.contains(best) &&
+      rng.nextDouble() >= bot.slipChance) {
     return best;
   }
   // Weaker bots favour captures when they slip, like real beginners.
@@ -49,7 +52,8 @@ List<String> legalUcis(String fen) {
   final b = parseBoard(fen);
   final turn = fen.split(' ')[1];
   for (final sq in b.keys) {
-    if (b[sq]![0] != turn) continue;
+    final piece = b[sq];
+    if (piece == null || piece[0] != turn) continue;
     for (final t in legalTargets(fen, sq)) {
       out.add(isPromotionMove(fen, sq, t) ? '$sq${t}q' : '$sq$t');
     }
@@ -85,8 +89,25 @@ String buildPgn(List<PlayedMove> moves,
   return b.toString();
 }
 
+/// Replay the entire move history so threefold repetition is not lost in FEN.
+String? gameResult(List<PlayedMove> moves) {
+  final g = ch.Chess();
+  for (final m in moves) {
+    g.move({
+      'from': m.from,
+      'to': m.to,
+      if (m.promotion != null) 'promotion': m.promotion
+    });
+  }
+  if (g.in_checkmate) return whiteToMove(g.fen) ? '0-1' : '1-0';
+  if (g.in_draw) return '1/2-1/2';
+  return null;
+}
+
 class PlayPage extends StatefulWidget {
-  const PlayPage({super.key});
+  final SavedGame? saved;
+  final Future<EngineResult> Function(String fen)? evaluator;
+  const PlayPage({super.key, this.saved, this.evaluator});
   @override
   State<PlayPage> createState() => _PlayPageState();
 }
@@ -104,13 +125,49 @@ class _PlayPageState extends State<PlayPage> {
   String? hintFrom;
   bool hintArrow = false;
   final rng = Random();
+  int generation = 0;
+  String? problem;
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = widget.saved;
+    if (saved == null) return;
+    final g = saved.game;
+    playWhite = g.white == 'You';
+    final name = playWhite ? g.black : g.white;
+    bot = kBots.where((b) => b.name == name).firstOrNull ?? kBots[2];
+    id = saved.id;
+    moves.addAll(parsePgn(g.pgn));
+    fen = moves.lastOrNull?.fenAfter ?? startFen;
+    started = true;
+    result = g.result == '*' ? null : g.result;
+    termination = g.termination;
+    if (result == null && !myTurn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _botMove();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    generation++;
+    super.dispose();
+  }
+
+  Future<EngineResult> _evaluate(String at) =>
+      (widget.evaluator ?? evaluate)(at);
 
   bool get myTurn => whiteToMove(fen) == playWhite;
   String get me => 'You';
 
   void start() {
+    generation++;
     setState(() {
       started = true;
+      thinking = false;
+      problem = null;
       fen = startFen;
       moves.clear();
       id = newGameId();
@@ -121,6 +178,7 @@ class _PlayPageState extends State<PlayPage> {
       key++;
       _clearHint();
     });
+    _save();
     if (!playWhite) _botMove();
   }
 
@@ -138,7 +196,7 @@ class _PlayPageState extends State<PlayPage> {
       key++;
       _clearHint();
     });
-    final r = terminalResult(fen);
+    final r = gameResult(moves);
     if (r != null) {
       final g = parseFenGame(fen);
       _finish(r, g);
@@ -148,9 +206,9 @@ class _PlayPageState extends State<PlayPage> {
   }
 
   String parseFenGame(String f) {
-    final r = terminalResult(f);
-    if (r == '1/2-1/2') return 'Draw';
-    return 'Checkmate';
+    final p = ch.Chess.fromFEN(f);
+    if (p.in_checkmate) return 'Checkmate';
+    return p.in_stalemate ? 'Stalemate' : 'Draw';
   }
 
   void _finish(String r, String how) {
@@ -162,13 +220,25 @@ class _PlayPageState extends State<PlayPage> {
     _save();
   }
 
-  Future<void> _save() => GameLibrary.save(SavedGame(id, 'bot', game, DateTime.now().millisecondsSinceEpoch));
+  Future<void> _save() async {
+    final snapshot =
+        SavedGame(id, 'bot', game, DateTime.now().millisecondsSinceEpoch);
+    try {
+      await GameLibrary.save(snapshot);
+    } catch (_) {
+      if (mounted)
+        setState(() => problem = 'Could not save this game. Try again.');
+    }
+  }
 
   GameInfo get game {
     final white = playWhite ? me : bot.name;
     final black = playWhite ? bot.name : me;
     final res = result ?? '*';
-    return GameInfo(white, black, res,
+    return GameInfo(
+        white,
+        black,
+        res,
         buildPgn(moves,
             white: white,
             black: black,
@@ -197,30 +267,46 @@ class _PlayPageState extends State<PlayPage> {
 
   Future<void> _botMove() async {
     final at = fen;
-    setState(() => thinking = true);
+    final token = generation;
+    setState(() {
+      thinking = true;
+      problem = null;
+    });
     String? best;
     try {
-      best = (await evaluate(at).timeout(const Duration(seconds: 12))).best;
-    } catch (_) {}
-    await Future.delayed(Duration(milliseconds: 250 + rng.nextInt(450)));
-    if (!mounted || fen != at || result != null) {
-      if (mounted) setState(() => thinking = false);
+      best = (await _evaluate(at).timeout(const Duration(seconds: 18))).best;
+    } catch (_) {
+      if (mounted && token == generation)
+        setState(() {
+          thinking = false;
+          problem = 'The computer could not move. Retry to continue.';
+        });
       return;
     }
+    await Future.delayed(Duration(milliseconds: 250 + rng.nextInt(450)));
+    if (!mounted || token != generation || fen != at || result != null) return;
     final u = chooseBotMove(at, bot, best, rng);
     final m = applyUci(at, u);
     setState(() => thinking = false);
-    if (m != null) _apply(m, opponent: true);
+    if (m != null) {
+      _apply(m, opponent: true);
+    } else {
+      setState(
+          () => problem = 'The computer could not move. Retry to continue.');
+    }
   }
 
   void takeback() {
-    if (moves.isEmpty || thinking) return;
+    if (moves.isEmpty) return;
+    generation++;
     setState(() {
+      thinking = false;
+      problem = null;
       // Undo back to the most recent position where it is your move.
       do {
         moves.removeLast();
-      } while (moves.isNotEmpty &&
-          whiteToMove(moves.last.fenAfter) != playWhite);
+      } while (
+          moves.isNotEmpty && whiteToMove(moves.last.fenAfter) != playWhite);
       fen = moves.isEmpty ? startFen : moves.last.fenAfter;
       result = null;
       termination = null;
@@ -237,8 +323,9 @@ class _PlayPageState extends State<PlayPage> {
     final at = fen;
     String best;
     try {
-      best = (await evaluate(at)).best;
+      best = (await _evaluate(at)).best;
     } catch (_) {
+      if (mounted) setState(() => problem = 'Hint unavailable. Please retry.');
       return;
     }
     if (!mounted || fen != at || best.length < 4) return;
@@ -248,18 +335,24 @@ class _PlayPageState extends State<PlayPage> {
       hintFrom = n.$1;
       hintArrow = n.$2;
       hintArrows = hintArrow
-          ? [Arrow(best.substring(0, 2), best.substring(2, 4), const Color(0xCC81B64C))]
+          ? [
+              Arrow(best.substring(0, 2), best.substring(2, 4),
+                  const Color(0xCC81B64C))
+            ]
           : [];
     });
   }
 
   void resign() {
     if (result != null || moves.isEmpty) return;
+    generation++;
+    setState(() => thinking = false);
     _finish(playWhite ? '0-1' : '1-0', 'Resignation');
   }
 
-  void analyze() {
-    _save();
+  Future<void> analyze() async {
+    await _save();
+    if (!mounted) return;
     Navigator.push(
         context,
         MaterialPageRoute(
@@ -287,12 +380,15 @@ class _PlayPageState extends State<PlayPage> {
               const SizedBox(width: 20),
               SizedBox(width: 360, child: SingleChildScrollView(child: panel)),
             ])
-          : Column(children: [
-              AspectRatio(aspectRatio: 1, child: board),
-              const SizedBox(height: 10),
-              Expanded(child: SingleChildScrollView(child: panel)),
-              if (started) _actions(),
-            ]),
+          : LayoutBuilder(builder: (context, c) {
+              final boardSize = min(c.maxWidth, max(160.0, c.maxHeight - 210));
+              return Column(children: [
+                SizedBox(width: boardSize, height: boardSize, child: board),
+                const SizedBox(height: 10),
+                Expanded(child: SingleChildScrollView(child: panel)),
+                if (started) _actions(),
+              ]);
+            }),
     );
   }
 
@@ -315,8 +411,9 @@ class _PlayPageState extends State<PlayPage> {
                       side: BorderSide(
                           color: b == bot ? kGreen : Colors.transparent)),
                   leading: CircleAvatar(
-                      backgroundColor: kPanel2, child: Icon(b.icon, color: kGreen)),
-                  title: Text('${b.name}  (${b.rating})',
+                      backgroundColor: kPanel2,
+                      child: Icon(b.icon, color: kGreen)),
+                  title: Text('${b.name}  (≈${b.rating})',
                       style: const TextStyle(fontWeight: FontWeight.w800)),
                   subtitle: Text(b.style),
                   onTap: () => setState(() => bot = b),
@@ -359,18 +456,30 @@ class _PlayPageState extends State<PlayPage> {
           contentPadding: EdgeInsets.zero,
           leading: CircleAvatar(
               backgroundColor: kPanel2, child: Icon(bot.icon, color: kGreen)),
-          title: Text('${bot.name} (${bot.rating})',
-              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
+          title: Text('${bot.name} (≈${bot.rating})',
+              style:
+                  const TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
           subtitle: Text('Takebacks $takebacks · Hints $hints'),
         ),
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-              color: (result != null ? kGreen : Colors.white).withValues(alpha: 0.1),
+              color: (result != null ? kGreen : Colors.white)
+                  .withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(12)),
           child: Text(status,
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+              style:
+                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         ),
+        if (problem != null) ...[
+          const SizedBox(height: 8),
+          Text(problem ?? '', style: const TextStyle(color: Colors.redAccent)),
+          if (!myTurn && result == null)
+            TextButton.icon(
+                onPressed: _botMove,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry')),
+        ],
         const SizedBox(height: 10),
         Text(
           [
@@ -394,13 +503,18 @@ class _PlayPageState extends State<PlayPage> {
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             if (result == null) ...[
               OutlinedButton.icon(
-                  onPressed: takeback, icon: const Icon(Icons.undo), label: const Text('Takeback')),
+                  onPressed: takeback,
+                  icon: const Icon(Icons.undo),
+                  label: const Text('Takeback')),
               OutlinedButton.icon(
                   onPressed: hint,
                   icon: const Icon(Icons.lightbulb),
-                  label: Text(hintFrom != null && !hintArrow ? 'Show arrow' : 'Hint')),
+                  label: Text(
+                      hintFrom != null && !hintArrow ? 'Show arrow' : 'Hint')),
               OutlinedButton.icon(
-                  onPressed: resign, icon: const Icon(Icons.flag), label: const Text('Resign')),
+                  onPressed: resign,
+                  icon: const Icon(Icons.flag),
+                  label: const Text('Resign')),
             ],
             FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: kGreen),
@@ -408,7 +522,14 @@ class _PlayPageState extends State<PlayPage> {
                 icon: const Icon(Icons.analytics),
                 label: const Text('Analyze')),
             TextButton.icon(
-                onPressed: () => setState(() => started = false),
+                onPressed: () {
+                  generation++;
+                  _save();
+                  setState(() {
+                    started = false;
+                    thinking = false;
+                  });
+                },
                 icon: const Icon(Icons.add),
                 label: const Text('New game')),
           ]),

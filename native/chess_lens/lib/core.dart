@@ -517,7 +517,12 @@ class MoveBadge extends StatelessWidget {
   final double size;
   const MoveBadge(this.grade, {super.key, this.size = 24});
   @override
-  Widget build(BuildContext context) => Image.asset(
+  Widget build(BuildContext context) => shouldCelebrateMove(grade)
+      ? SizedBox(width: size, height: size, child: Stack(children: [
+          Image.asset('assets/badges/${grade.name}_circle.png', width: size, height: size),
+          Image.asset('assets/badges/${grade.name}_glyph.png', width: size, height: size),
+        ]))
+      : Image.asset(
         moveBadgeAsset(grade),
         width: size,
         height: size,

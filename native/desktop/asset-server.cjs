@@ -5,7 +5,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'applic
 
 // A normal loopback origin supports Flutter CanvasKit and Stockfish workers;
 // custom app:// origins are not consistently supported by these loaders.
-function startAssetServer(root, upstreamFetch = fetch) {
+function startAssetServer(root, upstreamFetch = fetch, port = 0) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -30,7 +30,7 @@ function startAssetServer(root, upstreamFetch = fetch) {
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve(server));
+    server.listen(port, '127.0.0.1', () => resolve(server));
   });
 }
 module.exports = { startAssetServer };

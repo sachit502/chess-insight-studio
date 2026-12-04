@@ -45,3 +45,8 @@ use the editor.
 - Explanations replay the post-move opponent line and track net material from the mover's perspective; why: bad moves must explain the refutation, not praise the mover's idea.
 - Review accepts an optional evaluator in tests; why: Best sequencing, variations and phone scrolling need deterministic integration checks without external engine delays.
 - Package the Windows entrypoint and web directory together using `native/desktop/package-windows.sh`; why: an entrypoint in app.asar cannot read a sibling resources/app/web directory through __dirname.
+- Keep the packaged Windows loopback origin stable and use a single-instance lock; why: SharedPreferences web storage is origin-scoped and random ports lose visible accounts on restart.
+- Keep Home tabs in an IndexedStack and guard delayed UI callbacks after disposal; why: tab switching must not discard an ongoing game or update a destroyed view.
+- Serialize GameLibrary writes with a mirrored backup and save every bot ply plus imported PGNs; why: concurrent requests must not overwrite games and saved play must survive restarts.
+- Bot ratings are approximate strength presets using Stockfish and legal-move sampling; why: they are not calibrated competitive Elo ratings.
+- Keep native assets bundled for offline packaging and render Great/Brilliant with one extracted glyph over its original circle layer; why: animated and resting symbols must use identical artwork.

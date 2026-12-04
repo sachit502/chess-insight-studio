@@ -202,6 +202,7 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
       promotion = await _choosePromotion(color);
       if (promotion == null) return;
     }
+    if (!mounted) return;
     widget.onMove?.call(from, to, promotion);
   }
 
@@ -661,6 +662,17 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                 ),
               ),
             ),
+            if (glyph)
+              Positioned(
+                left: target.dx - d / 2,
+                top: target.dy - d / 2,
+                width: d,
+                height: d,
+                child: Opacity(
+                  opacity: ((k - 0.6) / 0.4).clamp(0.0, 1.0),
+                  child: Image.asset('assets/badges/${f.title.toLowerCase()}_circle.png', width: d, height: d),
+                ),
+              ),
             Positioned(
               left: symbolCenter.dx - symbolSize / 2,
               top: symbolCenter.dy - symbolSize / 2,
@@ -676,19 +688,7 @@ class _ChessBoardState extends State<ChessBoard> with TickerProviderStateMixin {
                 ),
               ),
             ),
-            // The official badge settles over the travelled glyph so the resting
-            // icon is exactly the supplied artwork.
-            Positioned(
-              left: target.dx - d / 2,
-              top: target.dy - d / 2,
-              width: d,
-              height: d,
-              child: Opacity(
-                opacity: ((k - 0.78) / 0.22).clamp(0.0, 1.0),
-                child: Image.asset(f.asset,
-                    width: d, height: d, filterQuality: FilterQuality.high),
-              ),
-            ),
+
           ],
         ),
       ),

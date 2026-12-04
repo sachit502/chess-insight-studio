@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:extractNativeLibs="true"
-        android:label="chess_lens"
+        android:label="ChessLens"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
