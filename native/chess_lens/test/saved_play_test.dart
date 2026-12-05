@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:chess_lens/core.dart';
@@ -27,6 +28,10 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     HttpOverrides.global = PieceImageOverrides();
+    for (final name in ['xyz.luan/audioplayers.global', 'xyz.luan/audioplayers']) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(MethodChannel(name), (_) async => 1);
+    }
   });
   tearDown(() async {
     await GameLibrary.flush();
@@ -99,13 +104,13 @@ void main() {
     await channel.out.close();
   });
   testWidgets('disposing during account restore is safe', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: GamesPage()));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: GamesPage())));
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
   testWidgets('account survives failed game fetch', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: GamesPage()));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: GamesPage())));
     await tester.pump();
     final dynamic state = tester.state(find.byType(GamesPage));
     state.ctl.text = 'Magnus';
@@ -121,11 +126,14 @@ void main() {
       (tester) async {
     final pending = Completer<EngineResult>();
     await tester.pumpWidget(
-        MaterialApp(home: PlayPage(evaluator: (_) => pending.future)));
+        MaterialApp(home: Scaffold(body: PlayPage(evaluator: (_) => pending.future))));
     final dynamic state = tester.state(find.byType(PlayPage));
-    state.start();
-    state.onMove('e2', 'e4', null);
-    state.takeback();
+    await tester.runAsync(() async {
+      state.start();
+      state.onMove('e2', 'e4', null);
+      state.takeback();
+      await GameLibrary.flush();
+    });
     await tester.pump();
     expect(state.fen, startFen);
     expect(state.moves.length, 0);
@@ -142,7 +150,7 @@ void main() {
   testWidgets('unfinished saved game resumes original board', (tester) async {
     final saved = SavedGame('resume', 'bot',
         GameInfo('You', 'Theo', '*', '1. e4 e5', 'Bot', ''), 1);
-    await tester.pumpWidget(MaterialApp(home: PlayPage(saved: saved)));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PlayPage(saved: saved))));
     final dynamic state = tester.state(find.byType(PlayPage));
     expect(state.fen, parsePgn('1. e4 e5').last.fenAfter);
     expect(state.moves.length, 2);

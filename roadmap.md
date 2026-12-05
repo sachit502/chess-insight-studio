@@ -23,8 +23,9 @@
 - [x] Recommend installing v5 on Windows and Android; physical-device launch remains unverified
 
 ## Saved play and stability
-- [ ] Use only reference movement symbols, including Only move; keep flying/resting glyph continuous
-- [ ] Add bots with varied strength, takebacks, hints, saved games and review
-- [ ] Save imported PGNs and stabilize account persistence across restarts
-- [ ] Add app logo and address grey-screen failures with regression checks
-- [ ] Run regressions, verify real browser play/save/reopen/review, rebuild APK/Windows ZIP
+- [x] Use only reference movement symbols, including Only move; keep flying/resting glyph continuous
+- [x] Add bots with varied strength, takebacks, hints, saved games and review
+- [x] Save imported PGNs and stabilize account persistence across restarts
+- [x] Add app logo, guard delayed callbacks, and add recovery controls with regression checks
+- [x] Run 54 regressions, verify real browser play/save/reopen/review, rebuild APK/Windows ZIP
+- [ ] Confirm the intermittent grey-screen cause on the affected device; blocked on reproducible steps or device error details

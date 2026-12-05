@@ -165,7 +165,7 @@ class PieceImageRequest implements HttpClientRequest {
 class PieceImageResponse extends Stream<List<int>>
     implements HttpClientResponse {
   final bytes = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFUlEQVR4nGP8////fwYGBgYmBigAAD34BADaOyqcAAAAAElFTkSuQmCC');
   @override
   int get statusCode => 200;
   @override
